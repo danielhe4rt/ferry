@@ -267,7 +267,7 @@ impl Capture {
 
     /// One portal session's EIS socket replaces the previous one (design §9: each EIS fd
     /// carries a generation, so ctl ignores a stale end).
-    fn new_eis(&mut self, generation: u64, fd: std::os::fd::OwnedFd) {
+    fn new_eis(&mut self, generation: u64, fd: ferry_capture::EisHandle) {
         if let Some((old, token)) = self.eis.take() {
             tracing::debug!(old, generation, "replacing the EIS source");
             self.handle.remove(token);

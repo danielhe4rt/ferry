@@ -36,6 +36,10 @@ fn toast_mode(bus: Option<String>, input: bool) -> Mode {
 }
 
 fn main() -> ExitCode {
+    // Every coordinate ferry reads or writes on Windows is a physical pixel: before anything
+    // reads one.
+    #[cfg(windows)]
+    ferry_win::screen::set_dpi_aware();
     let mut level = std::env::var("FERRY_LOG").ok();
     let mut input = true;
     let mut clipboard = false;
@@ -132,6 +136,12 @@ fn main() -> ExitCode {
 /// and a process may take its stderr for the journal only when `fstat(2)` of fd 2 matches both
 /// numbers. The variable alone proves nothing: it is inherited by everything a terminal runs
 /// under a systemd unit, including a ferryd whose stderr is a file or the terminal itself.
+#[cfg(windows)]
+fn stderr_is_journal() -> bool {
+    false
+}
+
+#[cfg(unix)]
 fn stderr_is_journal() -> bool {
     let var = std::env::var_os("JOURNAL_STREAM");
     let Ok(st) = rustix::fs::fstat(std::io::stderr()) else {
@@ -144,6 +154,7 @@ fn stderr_is_journal() -> bool {
     )
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 /// True when `var` (the value of `$JOURNAL_STREAM`, if set) is `device:inode`, both decimal,
 /// and equals `(dev, ino)`.
 fn journal_stream_matches(var: Option<&str>, dev: u64, ino: u64) -> bool {

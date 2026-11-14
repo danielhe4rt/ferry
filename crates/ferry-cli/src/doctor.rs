@@ -4,6 +4,7 @@
 //! firewall. Exit 1 on any FAIL.
 
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -214,6 +215,26 @@ enum ProbeError {
 /// Runs a read-only program and waits at most `limit` for it. On expiry the program and what it
 /// started (its own process group) are killed. Nothing here is for `sudo`, which waits for the
 /// person at the keyboard.
+#[cfg(windows)]
+fn probe(program: &Path, args: &[&str], limit: Duration) -> Result<Output, ProbeError> {
+    let child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| ProbeError::Spawn)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(limit) {
+        Ok(output) => output.map_err(|_| ProbeError::Spawn),
+        Err(_) => Err(ProbeError::TimedOut),
+    }
+}
+
+#[cfg(unix)]
 fn probe(program: &Path, args: &[&str], limit: Duration) -> Result<Output, ProbeError> {
     use std::os::unix::process::CommandExt;
     let child = Command::new(program)
@@ -390,6 +411,12 @@ fn notifications(env: &Env) -> Check {
 /// The key and certificate are 0600 and their directory 0700.
 fn key_files(env: &Env) -> Check {
     let dir = env.data_home.join("ferry");
+    // Windows: the profile's ACL keeps the files this user's; there are no mode bits.
+    #[cfg(windows)]
+    let mode = |p: &Path| {
+        std::fs::metadata(p).map(|m| if m.is_dir() { 0o700 } else { 0o600 })
+    };
+    #[cfg(unix)]
     let mode = |p: &Path| std::fs::metadata(p).map(|m| m.permissions().mode() & 0o777);
     let Ok(dir_mode) = mode(&dir) else {
         return Check::pass(

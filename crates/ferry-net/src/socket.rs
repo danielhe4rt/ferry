@@ -5,17 +5,24 @@
 //! which overrides a socket-level DSCP, so EF never leaves the host. This socket never
 //! passes a per-packet TOS, so the socket option holds.
 
+#[cfg(unix)]
 use nix::sys::socket::{ControlMessageOwned, MsgFlags, SockaddrStorage, recvmsg};
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, UdpPoller};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{self, IoSliceMut};
-use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::net::SocketAddr;
+#[cfg(unix)]
+use std::net::{SocketAddrV4, SocketAddrV6};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::{Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
+#[cfg(unix)]
 use tokio::io::Interest;
 
 /// The TOS / traffic-class byte for DSCP EF (46 << 2).
@@ -53,7 +60,7 @@ pub(crate) fn bind(addr: SocketAddr, dscp_ef: bool) -> io::Result<std::net::UdpS
         Err(e)
             if addr.ip().is_unspecified()
                 && addr.is_ipv6()
-                && e.raw_os_error() == Some(nix::libc::EAFNOSUPPORT) =>
+                && is_afnosupport(&e) =>
         {
             bind_exact(SocketAddr::from(([0, 0, 0, 0], addr.port())), dscp_ef)
         }
@@ -68,18 +75,30 @@ fn bind_exact(addr: SocketAddr, dscp_ef: bool) -> io::Result<std::net::UdpSocket
         Domain::IPV4
     };
     let s = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
-    if addr.is_ipv6() {
-        // IPv4 peers arrive as v4-mapped addresses; the IPv4 options below still apply to them.
-        s.set_only_v6(false)?;
-        s.set_recv_tclass_v6(true)?;
+    #[cfg(unix)]
+    {
+        if addr.is_ipv6() {
+            // IPv4 peers arrive as v4-mapped addresses; the IPv4 options below still apply to them.
+            s.set_only_v6(false)?;
+            s.set_recv_tclass_v6(true)?;
+            if dscp_ef {
+                s.set_tclass_v6(u32::from(DSCP_EF))?;
+            }
+        }
+        // IP_TOS and IP_RECVTOS also govern IPv4 traffic on a dual-stack IPv6 socket (Linux).
+        s.set_recv_tos_v4(true)?;
         if dscp_ef {
-            s.set_tclass_v6(u32::from(DSCP_EF))?;
+            s.set_tos_v4(u32::from(DSCP_EF))?;
         }
     }
-    // IP_TOS and IP_RECVTOS also govern IPv4 traffic on a dual-stack IPv6 socket (Linux).
-    s.set_recv_tos_v4(true)?;
-    if dscp_ef {
-        s.set_tos_v4(u32::from(DSCP_EF))?;
+    // Windows ignores IP_TOS without a QoS policy (qWAVE / Group Policy) and has no
+    // IP_RECVTOS; the socket only needs to be dual stack.
+    #[cfg(windows)]
+    {
+        let _ = dscp_ef;
+        if addr.is_ipv6() {
+            s.set_only_v6(false)?;
+        }
     }
     s.set_nonblocking(true)?;
     s.bind(&addr.into())?;
@@ -90,6 +109,7 @@ fn bind_exact(addr: SocketAddr, dscp_ef: bool) -> io::Result<std::net::UdpSocket
 #[derive(Debug)]
 pub(crate) struct FerrySocket {
     io: Arc<tokio::net::UdpSocket>,
+    #[cfg(unix)]
     cmsg: Mutex<Vec<u8>>,
     counters: Arc<Counters>,
 }
@@ -118,6 +138,7 @@ impl FerrySocket {
             Self {
                 io: Arc::new(tokio::net::UdpSocket::from_std(sock)?),
                 // room for an IPv4 TOS (1 byte) and an IPv6 TCLASS (int) message
+                #[cfg(unix)]
                 cmsg: Mutex::new(nix::cmsg_space!(u8, i32)),
                 counters: counters.clone(),
             },
@@ -125,8 +146,32 @@ impl FerrySocket {
         ))
     }
 
+    /// Windows: plain `recvfrom`; no TOS byte is reported. A datagram larger than `buf`
+    /// fails with `WSAEMSGSIZE`, which counts as dropped.
+    #[cfg(windows)]
+    fn recv_one(&self, buf: &mut IoSliceMut<'_>) -> io::Result<Option<RecvMeta>> {
+        match self.io.try_recv_from(&mut buf[..]) {
+            Ok((len, addr)) => {
+                self.counters.rx_packets.fetch_add(1, Ordering::Relaxed);
+                Ok(Some(RecvMeta {
+                    addr,
+                    len,
+                    stride: len,
+                    ecn: None,
+                    dst_ip: None,
+                }))
+            }
+            Err(e) if is_msgsize(&e) => {
+                self.counters.rx_packets.fetch_add(1, Ordering::Relaxed);
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Receives one packet into `buf`. `Ok(None)` means it was dropped (truncated, or from an
     /// address family quinn cannot use).
+    #[cfg(unix)]
     fn recv_one(&self, buf: &mut IoSliceMut<'_>) -> io::Result<Option<RecvMeta>> {
         let mut cmsg = self.cmsg.lock().unwrap_or_else(PoisonError::into_inner);
         let fd = self.io.as_raw_fd();
@@ -171,6 +216,29 @@ impl FerrySocket {
     }
 }
 
+#[cfg(unix)]
+fn is_afnosupport(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(nix::libc::EAFNOSUPPORT)
+}
+
+#[cfg(unix)]
+fn is_msgsize(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(nix::libc::EMSGSIZE)
+}
+
+/// `WSAEAFNOSUPPORT`.
+#[cfg(windows)]
+fn is_afnosupport(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(10047)
+}
+
+/// `WSAEMSGSIZE`.
+#[cfg(windows)]
+fn is_msgsize(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(10040)
+}
+
+#[cfg(unix)]
 fn to_std(a: &SockaddrStorage) -> Option<SocketAddr> {
     if let Some(v4) = a.as_sockaddr_in() {
         Some(SocketAddr::V4(SocketAddrV4::from(*v4)))
@@ -192,7 +260,7 @@ fn transient(e: &io::Error) -> bool {
             | io::ErrorKind::NetworkDown
             | io::ErrorKind::AddrNotAvailable
             | io::ErrorKind::PermissionDenied
-    ) || e.raw_os_error() == Some(nix::libc::EMSGSIZE)
+    ) || is_msgsize(e)
 }
 
 #[derive(Debug)]

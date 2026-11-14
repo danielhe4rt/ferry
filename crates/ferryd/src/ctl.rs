@@ -8,7 +8,7 @@
 //! [`portal_driver`]: crate::portal_driver
 
 use std::cell::{Cell, RefCell};
-use std::os::unix::net::UnixListener as StdListener;
+use crate::server::StdListener;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -103,10 +103,47 @@ pub fn run(init: CtlInit) {
     local.block_on(&rt, main(init));
 }
 
+#[cfg(unix)]
 type Signals = Option<(tokio::signal::unix::Signal, tokio::signal::unix::Signal)>;
+
+/// Windows: Ctrl+C / Ctrl+Break, the console closing, and logoff or shutdown.
+#[cfg(windows)]
+type Signals = Option<(
+    tokio::signal::windows::CtrlC,
+    tokio::signal::windows::CtrlClose,
+    tokio::signal::windows::CtrlShutdown,
+)>;
+
+#[cfg(windows)]
+fn install_signals(enabled: bool) -> Signals {
+    use tokio::signal::windows::{ctrl_c, ctrl_close, ctrl_shutdown};
+    if !enabled {
+        return None;
+    }
+    match (ctrl_c(), ctrl_close(), ctrl_shutdown()) {
+        (Ok(c), Ok(close), Ok(shut)) => Some((c, close, shut)),
+        _ => {
+            tracing::warn!("cannot install console handlers");
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+async fn wait_for_signal(signals: Signals) {
+    let Some((mut c, mut close, mut shut)) = signals else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = c.recv() => tracing::info!("Ctrl+C"),
+        _ = close.recv() => tracing::info!("console closed"),
+        _ = shut.recv() => tracing::info!("logoff or shutdown"),
+    }
+}
 
 /// SIGINT and SIGTERM handlers, installed before the daemon says it is ready, so a signal that
 /// follows `READY=1` at once is never the default action.
+#[cfg(unix)]
 fn install_signals(enabled: bool) -> Signals {
     use tokio::signal::unix::{SignalKind, signal};
     if !enabled {
@@ -124,6 +161,7 @@ fn install_signals(enabled: bool) -> Signals {
     }
 }
 
+#[cfg(unix)]
 async fn wait_for_signal(signals: Signals) {
     let Some((mut int, mut term)) = signals else {
         return std::future::pending().await;
@@ -160,7 +198,7 @@ async fn main(init: CtlInit) {
         toasts,
     } = init;
 
-    let listener = match tokio::net::UnixListener::from_std(listener) {
+    let mut listener = match server::Acceptor::new(listener) {
         Ok(l) => l,
         Err(e) => {
             tracing::error!(error = %e, "cannot serve the socket");
@@ -209,7 +247,7 @@ async fn main(init: CtlInit) {
         let paused = beats.ctl_paused();
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
+                Ok(stream) => {
                     tokio::task::spawn_local(server::serve_connection(stream, ctl.clone()));
                 }
                 Err(e) => {
@@ -429,10 +467,11 @@ async fn apply(ctl: &Rc<Ctl>, msg: CtlMsg) {
         CtlMsg::CheckCursor => {
             // The takeover poll: a task, so a slow compositor never holds
             // up the socket. No IPC: no answer, and net never turned the poll on.
-            if let Some(ipc) = ctl.ipc.clone() {
+            if crate::plat::can_read_cursor(&ctl.ipc) {
+                let ipc = ctl.ipc.clone();
                 let net = ctl.net.clone();
                 tokio::task::spawn_local(async move {
-                    let pos = cursor_pos(&ipc, CURSOR_TIMEOUT).await;
+                    let pos = crate::plat::cursor(ipc, CURSOR_TIMEOUT).await;
                     let _ = net.send(NetCmd::CursorPolled(pos)).await;
                 });
             }
@@ -443,10 +482,7 @@ async fn apply(ctl: &Rc<Ctl>, msg: CtlMsg) {
             let capture = ctl.capture.clone();
             let ipc = ctl.ipc.clone();
             tokio::task::spawn_local(async move {
-                let pos = match ipc {
-                    Some(ipc) => cursor_pos(&ipc, CURSOR_TIMEOUT).await,
-                    None => None,
-                };
+                let pos = crate::plat::cursor(ipc, CURSOR_TIMEOUT).await;
                 tracing::debug!(?pos, "parked barrier: cursor read");
                 let pos = pos.map(|(x, y)| ferry_core::geom::Point { x, y });
                 let _ = capture.try_send(CaptureCmd::Event(SourceEvent::CursorPolled(pos)));
@@ -455,7 +491,7 @@ async fn apply(ctl: &Rc<Ctl>, msg: CtlMsg) {
         CtlMsg::SourceGo { x, y, dx, dy } => {
             if let Some(fake) = &ctl.fake_portal {
                 fake.nudged(x, y, dx, dy);
-            } else if ctl.ipc.is_some() {
+            } else if crate::plat::can_read_cursor(&ctl.ipc) {
                 // Blocking (IPC and Wayland round trips) on a thread of its own, not
                 // `spawn_blocking`: its join would hold up this runtime's drop. If the activation
                 // never comes, the machine's own timeout says so in the log.
@@ -658,7 +694,7 @@ async fn shutdown(
 ) {
     tracing::info!("shutting down");
     ctl.live.lock().shutting_down = true;
-    let _ = notify.send(&[sd_notify::NotifyState::Stopping]);
+    let _ = notify.send(&[crate::watchdog::NotifyState::Stopping]);
     // 1. Shutdown to both machines. The capture thread queues Leave(shutdown) on the
     //    connection and the portal Release to us, then stops; the TargetMachine queues
     //    ReleaseAll and Ended(shutdown).
@@ -785,6 +821,7 @@ async fn driver_ack(d: &mpsc::Sender<DriverMsg>, make: fn(oneshot::Sender<()>) -
 /// The whole cursor read (connect, write, read, parse) must finish within this.
 pub const CURSOR_TIMEOUT: Duration = Duration::from_millis(50);
 
+#[cfg(unix)]
 /// Hyprland's `j/cursorpos`: the cursor in this peer's local logical coordinates. `None` on
 /// any error or after `timeout`.
 pub async fn cursor_pos(ipc: &Instance, timeout: Duration) -> Option<(f64, f64)> {
@@ -831,7 +868,7 @@ pub async fn force_release(ctl: &Ctl) -> bool {
     capture_ok && net_ok
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::{Read, Write};

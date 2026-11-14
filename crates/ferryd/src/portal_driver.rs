@@ -21,11 +21,12 @@
 //! that takes longer than [`PORTAL_CALL_TIMEOUT`] is abandoned: the IPC release ends any
 //! capture at once, then the session is re-created as for a failed `SetBarriers`.
 
-use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use calloop::channel::SyncSender;
-use ferry_capture::{Logind, Portal, PortalError, PortalSignal, release_input_capture};
+use ferry_capture::{EisHandle, Logind, Portal, PortalError, PortalSignal};
+#[cfg(unix)]
+use ferry_capture::release_input_capture;
 use ferry_core::source::{LockCheck, PortalCmd, SourceEvent};
 use ferry_hypr_ipc::Instance;
 use tokio::sync::{mpsc, oneshot};
@@ -91,7 +92,7 @@ impl Session for Portal {
 pub(crate) trait Backend {
     type Session: Session;
     /// `CreateSession` → `ConnectToEIS`: the session and its EIS socket.
-    async fn open(&mut self) -> Result<(Self::Session, OwnedFd), PortalError>;
+    async fn open(&mut self) -> Result<(Self::Session, EisHandle), PortalError>;
     async fn logind(&mut self) -> Option<Logind>;
 }
 
@@ -100,8 +101,13 @@ pub(crate) struct Xdg;
 
 impl Backend for Xdg {
     type Session = Portal;
-    async fn open(&mut self) -> Result<(Portal, OwnedFd), PortalError> {
-        Portal::open().await
+    async fn open(&mut self) -> Result<(Portal, EisHandle), PortalError> {
+        let opened = Portal::open().await;
+        #[cfg(windows)]
+        if let Ok((p, _)) = &opened {
+            ferry_capture::win::set_releaser(Some(p.releaser()));
+        }
+        opened
     }
     async fn logind(&mut self) -> Option<Logind> {
         match Logind::connect().await {
@@ -127,12 +133,27 @@ pub(crate) struct Driver<B: Backend = Xdg> {
     /// When to try opening again after a failure.
     retry: Option<tokio::time::Instant>,
     logind: Option<Logind>,
-    inhibitor: Option<OwnedFd>,
+    inhibitor: Option<Inhibitor>,
     sleep_deadline: Option<tokio::time::Instant>,
 }
 
 /// `release_input_capture()` over Hyprland IPC, on the blocking pool. `ferry release` and a full
 /// driver queue run it on a task of their own, outside the driver's queue.
+/// logind's sleep inhibitor: held while a sleep waits for the release.
+#[cfg(unix)]
+type Inhibitor = std::os::fd::OwnedFd;
+#[cfg(windows)]
+type Inhibitor = ();
+
+/// Windows: the hook thread ends any capture at once, whatever the driver is doing.
+#[cfg(windows)]
+pub(crate) async fn ipc_release(_ipc: Option<Instance>) {
+    if ferry_capture::win::release_any() {
+        tracing::info!("hook release");
+    }
+}
+
+#[cfg(unix)]
 pub(crate) async fn ipc_release(ipc: Option<Instance>) {
     let Some(ipc) = ipc else {
         return;
@@ -388,6 +409,9 @@ impl<B: Backend> Driver<B> {
             return;
         }
         let t0 = std::time::Instant::now();
+        #[cfg(windows)]
+        let ev = sig.checked_local().await;
+        #[cfg(unix)]
         let ev = match &self.ipc {
             Some(ipc) => sig.checked(ipc, self.lock_budget).await,
             None => sig.into_source_event(LockCheck::Unknown),
@@ -432,6 +456,10 @@ impl<B: Backend> Driver<B> {
         }
     }
 
+    #[cfg(windows)]
+    async fn take_inhibitor(&mut self) {}
+
+    #[cfg(unix)]
     async fn take_inhibitor(&mut self) {
         if let Some(l) = &self.logind {
             match tokio::time::timeout(PORTAL_CALL_TIMEOUT, l.inhibit_sleep()).await {
@@ -443,6 +471,9 @@ impl<B: Backend> Driver<B> {
     }
 
     async fn lock_check(&self) -> LockCheck {
+        #[cfg(windows)]
+        let lock = ferry_capture::lock_check_local();
+        #[cfg(unix)]
         let lock = match &self.ipc {
             Some(ipc) => ferry_capture::lock_check_async(ipc, self.lock_budget).await,
             None => LockCheck::Unknown,
@@ -516,6 +547,19 @@ async fn sleep_until(at: Option<tokio::time::Instant>) {
 
 /// `input:repeat_delay` in ms, over IPC. `None` when it cannot be read.
 pub async fn repeat_delay(ipc: &Option<Instance>) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        let _ = ipc;
+        ferry_win::session::repeat_delay_ms()
+    }
+    #[cfg(unix)]
+    {
+        repeat_delay_ipc(ipc).await
+    }
+}
+
+#[cfg(unix)]
+async fn repeat_delay_ipc(ipc: &Option<Instance>) -> Option<u32> {
     let ipc = ipc.clone()?;
     let v = tokio::task::spawn_blocking(move || ipc.get_option("input:repeat_delay"))
         .await
@@ -542,7 +586,7 @@ pub fn repeat_hold_after(repeat_delay_ms: u32) -> u32 {
     repeat_delay_ms.saturating_sub(50)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

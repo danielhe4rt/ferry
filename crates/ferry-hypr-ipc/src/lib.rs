@@ -11,7 +11,12 @@ mod events;
 pub use events::{Event, EventStream};
 
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(windows)]
+mod nounix;
+#[cfg(windows)]
+use nounix::{UnixStream, connect_nonblocking};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -44,7 +49,10 @@ pub fn runtime_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
         return Ok(PathBuf::from(dir));
     }
+    #[cfg(unix)]
     let dir = PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()));
+    #[cfg(not(unix))]
+    let dir = PathBuf::from("/nonexistent");
     if dir.is_dir() {
         Ok(dir)
     } else {
@@ -277,6 +285,7 @@ fn listening(path: &Path) -> bool {
 
 /// Connect to a Unix socket without blocking: a full listen queue is an
 /// immediate `WouldBlock`, never a hang.
+#[cfg(unix)]
 fn connect_nonblocking(path: &Path) -> Result<UnixStream> {
     use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
     let fd = rustix::net::socket_with(
@@ -465,7 +474,7 @@ impl OptionValue {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

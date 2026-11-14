@@ -47,6 +47,7 @@
 //! the `ferryd` binary chooses [`Mode::Session`], and `--no-input` (the dev daemon on a
 //! desktop) leaves it off unless `--notify-bus` names a bus of its own.
 
+#[cfg(unix)]
 mod dbus;
 pub mod policy;
 pub mod sink;
@@ -67,6 +68,7 @@ use crate::ctl::Ctl;
 use crate::live::SharedLive;
 use crate::ratelimit::log_limited;
 
+#[cfg(unix)]
 use dbus::{DbusSink, Target};
 pub use policy::{Action, Event, Limits, Policy, Secret};
 pub use sink::{Call, Recorder, SinkEvent};
@@ -287,6 +289,10 @@ pub(crate) fn spawn(ctl: &Rc<Ctl>, rx: mpsc::Receiver<Cmd>, opts: Options, enabl
     let Options { mode, limits } = opts;
     match mode {
         Mode::Off => start(ctl, rx, limits, enabled, None::<Recorder>),
+        // Windows: no notification daemon yet; notices still reach the socket's subscribers.
+        #[cfg(windows)]
+        Mode::Session | Mode::Bus(_) => start(ctl, rx, limits, enabled, None::<Recorder>),
+        #[cfg(unix)]
         Mode::Session => start(
             ctl,
             rx,
@@ -294,6 +300,7 @@ pub(crate) fn spawn(ctl: &Rc<Ctl>, rx: mpsc::Receiver<Cmd>, opts: Options, enabl
             enabled,
             Some(DbusSink::new(Target::Session)),
         ),
+        #[cfg(unix)]
         Mode::Bus(address) => start(
             ctl,
             rx,

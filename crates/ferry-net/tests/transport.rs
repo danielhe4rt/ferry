@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Loopback integration tests: pinned handshakes, refusals, lanes, close codes, dedupe.
 #![expect(
     clippy::print_stderr,

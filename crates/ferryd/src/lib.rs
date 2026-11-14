@@ -45,12 +45,14 @@ pub mod netaddr;
 pub mod notify;
 pub mod pairing;
 pub mod paths;
+pub mod plat;
 pub mod portal_driver;
 pub mod probe;
 pub mod ratelimit;
 pub mod server;
 pub mod state;
 pub mod state_file;
+#[cfg_attr(windows, path = "ticker_win.rs")]
 pub mod ticker;
 pub mod trust_store;
 pub mod watchdog;
@@ -376,7 +378,7 @@ impl Daemon {
             guard,
             monitors,
             handle_signals,
-            uid: socket_uid.unwrap_or_else(|| rustix::process::getuid().as_raw()),
+            uid: socket_uid.unwrap_or_else(crate::plat::uid),
             notify: notifier.clone(),
             watchdog: watchdog.is_some(),
             ready: ready_tx,
@@ -397,7 +399,7 @@ impl Daemon {
         }
 
         // READY=1: the socket and the endpoint are up.
-        if let Err(e) = notifier.send(&[sd_notify::NotifyState::Ready]) {
+        if let Err(e) = notifier.send(&[crate::watchdog::NotifyState::Ready]) {
             tracing::warn!(error = %e, "sd_notify READY=1 failed");
         }
 

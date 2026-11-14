@@ -1,4 +1,4 @@
-//! Whole-desktop pointer mapping (new in ferry, not in gliff): turn a global
+﻿//! Whole-desktop pointer mapping (new in ferry, not in gliff): turn a global
 //! logical position into `motion_absolute` arguments for either one unbound
 //! pointer or one output-bound pointer per monitor. Pure logic.
 
@@ -43,6 +43,7 @@ impl Layout {
     /// The layout of Hyprland's enabled monitors, each as its logical rectangle
     /// (mode after transform, divided by the fractional scale). Monitors keep
     /// the order Hyprland lists them in.
+    #[cfg(unix)]
     pub fn from_monitors(monitors: &[ferry_hypr_ipc::Monitor]) -> Self {
         let outputs = monitors
             .iter()
@@ -110,8 +111,8 @@ impl Layout {
 
 /// Aim at the *centre* of the target pixel: send `2x+1` against an extent of
 /// `2w`. Hyprland computes `x / w * box_w` in floating point, and with integer
-/// pixels `39 / 1080 * 1080` comes out as 38.999…, which it truncates to 38,
-/// so some pixels (y = 39, 78, 156 … on a 1080 output) were unreachable.
+/// pixels `39 / 1080 * 1080` comes out as 38.999â€¦, which it truncates to 38,
+/// so some pixels (y = 39, 78, 156 â€¦ on a 1080 output) were unreachable.
 fn abs_in(x: f64, y: f64, w: f64, h: f64) -> Abs {
     let w = (w.round() as u32).max(1);
     let h = (h.round() as u32).max(1);
@@ -125,7 +126,7 @@ fn abs_in(x: f64, y: f64, w: f64, h: f64) -> Abs {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

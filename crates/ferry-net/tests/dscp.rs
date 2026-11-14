@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! DSCP EF on the wire. A UDP relay between two endpoints reads the TOS byte of
 //! every packet with `IP_RECVTOS`, independently of ferry's socket; the socket's own counters
 //! are checked too.

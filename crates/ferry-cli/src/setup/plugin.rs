@@ -27,7 +27,17 @@
 
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
+
+/// Windows: there is no Omarchy shell to link the plugin into.
+#[cfg(windows)]
+fn symlink(_original: impl AsRef<Path>, _link: impl AsRef<Path>) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the Omarchy plugin exists only on Linux",
+    ))
+}
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

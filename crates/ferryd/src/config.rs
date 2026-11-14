@@ -688,8 +688,7 @@ fn unknown_keys(table: &toml::Table) -> Vec<String> {
 
 /// The machine's hostname up to the first dot, for the default peer name.
 pub fn hostname() -> String {
-    let uname = rustix::system::uname();
-    let full = uname.nodename().to_string_lossy().into_owned();
+    let full = crate::plat::hostname().unwrap_or_default();
     let short = full.split('.').next().unwrap_or("").to_string();
     if validate_peer_name(&short).is_ok() {
         short

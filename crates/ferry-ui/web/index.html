@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ferry</title>
+  <!-- The bridge first: the host may call window.ferryBridge as soon as the page exists. -->
+  <script src="bridge.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app" class="app" hidden>
+    <header class="head">
+      <div class="brand"><span class="icon" data-icon="ferry"></span><span id="title"></span></div>
+      <div class="head-end">
+        <label id="lock" class="lock" hidden>
+          <span id="lock-label"></span>
+          <button id="lock-switch" class="switch" role="switch" aria-checked="false"><span></span></button>
+        </label>
+        <button id="close" class="icon-btn" data-icon="close"></button>
+      </div>
+    </header>
+    <nav class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="screens"></button>
+      <button class="tab" role="tab" data-tab="pair"></button>
+      <button class="tab" role="tab" data-tab="settings"></button>
+      <span class="spacer"></span>
+      <span id="version" class="caption"></span>
+    </nav>
+    <div id="hostwarn" class="hostwarn" hidden></div>
+    <main class="body">
+      <section id="view-screens" class="view" data-view="screens"></section>
+      <section id="view-pair" class="view" data-view="pair" hidden></section>
+      <section id="view-settings" class="view" data-view="settings" hidden></section>
+    </main>
+  </div>
+  <div id="boot" class="boot">Loading…</div>
+
+  <script src="icons.js"></script>
+  <script src="libs.js"></script>
+  <script src="client.js"></script>
+  <script src="ui.js"></script>
+  <script src="screens.js"></script>
+  <script src="pair.js"></script>
+  <script src="settings.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

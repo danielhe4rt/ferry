@@ -1,4 +1,4 @@
-// from gliff crates/hypr-input/src/lib.rs @ 089662f
+﻿// from gliff crates/hypr-input/src/lib.rs @ 089662f
 //! Input injection into Hyprland: a virtual keyboard (with an xkb state that
 //! derives modifiers from key events) and one virtual pointer over the whole
 //! desktop (or, for the S8 control, one output-bound pointer per monitor).
@@ -54,13 +54,28 @@
 #![forbid(unsafe_code)]
 
 mod held;
+#[cfg(unix)]
 mod keymap;
+#[cfg(windows)]
+#[path = "keymap_win.rs"]
+mod keymap;
+#[cfg(unix)]
 mod keymap_watch;
+#[cfg(unix)]
 mod layout_follow;
+#[cfg(unix)]
+mod nudge;
+#[cfg(windows)]
+#[path = "nudge_win.rs"]
 mod nudge;
 mod owner;
 pub mod pointer;
+#[cfg(unix)]
 mod ring;
+#[cfg(unix)]
+mod thread;
+#[cfg(windows)]
+#[path = "win_thread.rs"]
 mod thread;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -70,17 +85,28 @@ use std::time::Duration;
 use calloop::channel::SyncSender;
 use std::sync::mpsc::TrySendError;
 
+#[cfg(unix)]
 pub use ferry_wl::{OutputInfo, Target};
+#[cfg(unix)]
 pub use keymap::{
     KeyState, KeymapNames, canonical_keymap, key_name, keymap_from_names, system_keymap,
 };
+#[cfg(windows)]
+pub use keymap::{KeymapNames, canonical_keymap, keymap_from_names, system_keymap};
+#[cfg(unix)]
 pub use keymap_watch::{KeymapSink, watch_keymap};
+
+/// Windows: input goes to this session's desktop; there is no compositor to name.
+#[cfg(windows)]
+#[derive(Debug, Clone, Default)]
+pub struct Target;
 pub use nudge::nudge;
 pub use owner::{DeviceEvent, Devices, OWNER_CAPACITY, Opener, Owner, WaylandOpener};
 pub use pointer::{Layout, OutputRect};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(unix)]
     #[error(transparent)]
     Wayland(#[from] ferry_wl::Error),
     #[error("io: {0}")]
@@ -99,10 +125,12 @@ pub enum Error {
     /// so the owner needs no recovery of its own beyond counting it.
     #[error("input command channel is full")]
     Overflow,
+    #[cfg(unix)]
     #[error("hyprland ipc: {0}")]
     Ipc(#[from] ferry_hypr_ipc::Error),
 }
 
+#[cfg(unix)]
 impl From<wayland_client::DispatchError> for Error {
     fn from(e: wayland_client::DispatchError) -> Self {
         Error::Wayland(ferry_wl::Error::Wayland(e.to_string()))
@@ -116,7 +144,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub const MODIFIER_KEYCODES: [u32; 8] = [29, 97, 42, 54, 56, 100, 125, 126];
 
 /// Capacity of the command channel between the owner and the inject thread
-/// (architecture §3: 1024 commands).
+/// (architecture Â§3: 1024 commands).
 pub const CHANNEL_CAPACITY: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +315,7 @@ pub(crate) struct Shared {
     /// Set when `send` found the channel full; the thread answers it.
     pub overflow: AtomicBool,
     /// Wakes the layout follower when an output changes on the Wayland side.
+    #[cfg(unix)]
     pub layout_wake: Mutex<Option<std::os::unix::net::UnixStream>>,
 }
 
@@ -295,6 +324,7 @@ impl Shared {
         counter.fetch_add(1, Ordering::Relaxed);
     }
 
+    #[cfg(unix)]
     pub(crate) fn wake_layout(&self) {
         use std::io::Write;
         if let Ok(guard) = self.layout_wake.lock()
@@ -385,6 +415,7 @@ pub struct Input {
     cmd: Option<InputSender>,
     shared: Arc<Shared>,
     join: Option<std::thread::JoinHandle<()>>,
+    #[cfg(unix)]
     follower: Mutex<Option<layout_follow::Follower>>,
 }
 
@@ -403,6 +434,7 @@ impl Input {
                 }),
                 shared,
                 join: Some(join),
+                #[cfg(unix)]
                 follower: Mutex::new(None),
             }),
             Ok(Err(e)) => Err(e),
@@ -513,6 +545,12 @@ impl Input {
     ///
     /// The first layout is queued before this returns. Calling it twice is an
     /// error. The follower stops when the `Input` is dropped.
+    #[cfg(windows)]
+    pub fn follow_layout(&self, _target: &Target) -> Result<()> {
+        Ok(())
+    }
+
+    #[cfg(unix)]
     pub fn follow_layout(&self, target: &Target) -> Result<()> {
         let tx = self.cmd.as_ref().ok_or(Error::ThreadGone)?.tx.clone();
         let mut slot = self
@@ -531,6 +569,7 @@ impl Drop for Input {
     fn drop(&mut self) {
         // The follower holds a sender clone: stop it first, or the channel
         // never closes.
+        #[cfg(unix)]
         if let Ok(mut slot) = self.follower.lock()
             && let Some(f) = slot.take()
         {
@@ -556,7 +595,7 @@ pub const REQUIRED_GLOBALS: &[&str] = &[
     "zwlr_virtual_pointer_manager_v1",
 ];
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

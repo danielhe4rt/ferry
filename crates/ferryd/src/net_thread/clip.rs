@@ -26,7 +26,7 @@
 //! compositor.
 
 use std::collections::HashMap;
-use std::os::fd::OwnedFd;
+#[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 use std::time::{Duration, Instant};
 
@@ -38,7 +38,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::Net;
-use crate::clip::{ClipBridge, ClipEvent, ClipStarter, Received};
+use crate::clip::{ClipBridge, ClipEvent, ClipFd, ClipStarter, Received};
 use crate::ratelimit::log_limited;
 
 /// A paste whose data has not started within this is given up: the application reads EOF.
@@ -102,7 +102,7 @@ struct Remote {
 }
 
 struct Pending {
-    fd: OwnedFd,
+    fd: ClipFd,
     since: Instant,
     key: CacheKey,
 }
@@ -627,7 +627,22 @@ async fn serve_inner(
 }
 
 /// The whole item from a pipe, or `None` when it is larger than `max`.
-async fn read_capped(fd: OwnedFd, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+#[cfg(windows)]
+async fn read_capped(fd: ClipFd, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let mut data = Vec::new();
+        std::fs::File::from(fd)
+            .take(max.saturating_add(1))
+            .read_to_end(&mut data)?;
+        Ok((data.len() as u64 <= max).then_some(data))
+    })
+    .await
+    .map_err(std::io::Error::other)?
+}
+
+#[cfg(unix)]
+async fn read_capped(fd: ClipFd, max: u64) -> std::io::Result<Option<Vec<u8>>> {
     let pipe = tokio::net::unix::pipe::Receiver::from_owned_fd(fd)?;
     let mut data = Vec::new();
     pipe.take(max.saturating_add(1))
@@ -638,15 +653,21 @@ async fn read_capped(fd: OwnedFd, max: u64) -> std::io::Result<Option<Vec<u8>>> 
 
 /// Copies a data stream of `len` bytes into the pasting application's `fd`, then closes it.
 /// Returns the bytes, for the cache.
-async fn deliver(mut recv: DataRecv, len: u64, fd: OwnedFd) -> Result<Bytes, String> {
+async fn deliver(mut recv: DataRecv, len: u64, fd: ClipFd) -> Result<Bytes, String> {
+    #[cfg(windows)]
+    let (mut w, file): (Option<tokio::io::Sink>, _) = (None, Some(std::fs::File::from(fd)));
+    #[cfg(unix)]
+    let (mut w, file) = {
     let file = std::fs::File::from(fd);
     let fifo = file.metadata().is_ok_and(|m| m.file_type().is_fifo());
-    let (mut w, file) = if fifo {
+    let (w, file) = if fifo {
         let w = tokio::net::unix::pipe::Sender::from_owned_fd(file.into())
             .map_err(|e| e.to_string())?;
         (Some(w), None)
     } else {
         (None, Some(file))
+    };
+        (w, file)
     };
     // `len` was checked against max_bytes
     let mut data = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
@@ -676,7 +697,13 @@ async fn deliver(mut recv: DataRecv, len: u64, fd: OwnedFd) -> Result<Bytes, Str
 }
 
 /// Writes a cached item into a pasting application's `fd`, then closes it.
-async fn write_all_to(fd: OwnedFd, data: Bytes) -> Result<(), String> {
+#[cfg(windows)]
+async fn write_all_to(fd: ClipFd, data: Bytes) -> Result<(), String> {
+    write_blocking(std::fs::File::from(fd), data).await
+}
+
+#[cfg(unix)]
+async fn write_all_to(fd: ClipFd, data: Bytes) -> Result<(), String> {
     let file = std::fs::File::from(fd);
     if file.metadata().is_ok_and(|m| m.file_type().is_fifo()) {
         let mut w = tokio::net::unix::pipe::Sender::from_owned_fd(file.into())

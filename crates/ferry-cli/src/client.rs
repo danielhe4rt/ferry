@@ -3,6 +3,9 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
+#[cfg(windows)]
+use crate::pipe::UnixStream;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -103,8 +106,30 @@ impl ClientError {
     }
 }
 
+/// Windows: ferryd's named pipe, `\\.\pipe\ferryd-<user>` (the same rule as ferryd's
+/// `Paths::socket_path`).
+#[cfg(windows)]
+pub fn socket_path_from(runtime_dir: Option<PathBuf>) -> PathBuf {
+    const NS: &str = r"\\.\pipe";
+    match runtime_dir.filter(|p| p.is_absolute()) {
+        None => {
+            let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
+            PathBuf::from(format!(r"{NS}\ferryd-{user}"))
+        }
+        Some(dir) => {
+            let tag: String = dir
+                .to_string_lossy()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            PathBuf::from(format!(r"{NS}\ferryd-{tag}"))
+        }
+    }
+}
+
 /// `$XDG_RUNTIME_DIR/ferry/ferryd.sock`, or under `/run/user/<uid>` without the variable
 /// (the same rule as ferryd's).
+#[cfg(unix)]
 pub fn socket_path_from(runtime_dir: Option<PathBuf>) -> PathBuf {
     let dir = runtime_dir.filter(|p| p.is_absolute()).unwrap_or_else(|| {
         PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))

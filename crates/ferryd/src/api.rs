@@ -172,8 +172,7 @@ async fn go(ctl: &Ctl, p: GoParams) -> Result<Value, ApiError> {
     }
     let cursor = match (&ctl.fake_portal, &ctl.ipc) {
         (Some(fake), _) => fake.cursor(),
-        (None, Some(ipc)) => crate::ctl::cursor_pos(ipc, crate::ctl::CURSOR_TIMEOUT).await,
-        (None, None) => None,
+        (None, ipc) => crate::plat::cursor(ipc.clone(), crate::ctl::CURSOR_TIMEOUT).await,
     };
     let ev = SourceEvent::Go {
         side: p.side.side(),

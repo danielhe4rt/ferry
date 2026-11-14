@@ -7,6 +7,7 @@ use std::time::Duration;
 use ferry_core::geom::{MonitorInfo, WireRect};
 use ferry_hypr_ipc as hypr;
 use tokio::io::{AsyncBufReadExt, BufReader};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -44,9 +45,38 @@ impl MonitorSource {
     pub fn read(&self) -> hypr::Result<Vec<MonitorInfo>> {
         match self {
             Self::Fixed(m) => Ok(m.clone()),
+            #[cfg(windows)]
+            Self::Hyprland => Ok(from_windows(&ferry_win::screen::monitors())),
             _ => Ok(from_hypr(&self.instance()?.monitors()?)),
         }
     }
+}
+
+/// Windows: every active monitor, in virtual-screen pixels (scale 1: the layout is in pixels).
+#[cfg(windows)]
+pub fn from_windows(monitors: &[ferry_win::screen::Monitor]) -> Vec<MonitorInfo> {
+    monitors
+        .iter()
+        .map(|m| MonitorInfo {
+            // `\\.\DISPLAY1` becomes `DISPLAY1`: the wire allows no backslash in a name.
+            name: m
+                .name
+                .trim_start_matches(['\\', '.'])
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect(),
+            description: clean_description(&m.description),
+            rect: WireRect {
+                x: m.x,
+                y: m.y,
+                w: u32::try_from(m.width.max(1)).unwrap_or(1),
+                h: u32::try_from(m.height.max(1)).unwrap_or(1),
+            },
+            scale: 1.0,
+            transform: 0,
+            shift: None,
+        })
+        .collect()
 }
 
 /// Hyprland's monitors as ferry's wire monitors: enabled ones, local logical rectangles.
@@ -120,16 +150,26 @@ pub async fn watch(source: MonitorSource, tx: mpsc::Sender<CtlMsg>) {
     if matches!(source, MonitorSource::Fixed(_)) {
         return;
     }
-    let mut last: Option<Vec<MonitorInfo>> = None;
-    loop {
-        match watch_once(&source, &tx, &mut last).await {
-            Ok(()) => return,
-            Err(e) => tracing::debug!(error = %e, "Hyprland monitor watch ended; retrying"),
+    #[cfg(windows)]
+    {
+        if matches!(source, MonitorSource::Hyprland) {
+            watch_windows(tx).await;
         }
-        tokio::time::sleep(RECONNECT).await;
+    }
+    #[cfg(unix)]
+    {
+        let mut last: Option<Vec<MonitorInfo>> = None;
+        loop {
+            match watch_once(&source, &tx, &mut last).await {
+                Ok(()) => return,
+                Err(e) => tracing::debug!(error = %e, "Hyprland monitor watch ended; retrying"),
+            }
+            tokio::time::sleep(RECONNECT).await;
+        }
     }
 }
 
+#[cfg(unix)]
 async fn watch_once(
     source: &MonitorSource,
     tx: &mpsc::Sender<CtlMsg>,
@@ -286,5 +326,24 @@ mod tests {
                 .read()
                 .is_err()
         );
+    }
+}
+
+/// Windows: the monitors, read every [`RECONNECT`] and sent when they change. A display
+/// change is rare and a read costs microseconds; no window to receive `WM_DISPLAYCHANGE` is
+/// needed for this.
+#[cfg(windows)]
+async fn watch_windows(tx: mpsc::Sender<CtlMsg>) {
+    let mut last = from_windows(&ferry_win::screen::monitors());
+    loop {
+        tokio::time::sleep(RECONNECT).await;
+        let now = from_windows(&ferry_win::screen::monitors());
+        if now != last {
+            tracing::info!(n = now.len(), "the monitors changed");
+            if tx.send(CtlMsg::OwnMonitors(now.clone())).await.is_err() {
+                return;
+            }
+            last = now;
+        }
     }
 }

@@ -7,11 +7,30 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::{Read, Write};
-use std::os::fd::OwnedFd;
+
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
+
+/// One end of a pipe that carries a clipboard item.
+#[cfg(unix)]
+pub type ClipFd = std::os::fd::OwnedFd;
+#[cfg(windows)]
+pub type ClipFd = std::os::windows::io::OwnedHandle;
+
+/// A pipe: `(read, write)`.
+pub fn pipe() -> std::io::Result<(ClipFd, ClipFd)> {
+    #[cfg(unix)]
+    {
+        Ok(rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?)
+    }
+    #[cfg(windows)]
+    {
+        let (r, w) = std::io::pipe()?;
+        Ok((r.into(), w.into()))
+    }
+}
 
 /// What the compositor's clipboard reports.
 #[derive(Debug)]
@@ -19,12 +38,12 @@ pub enum ClipEvent {
     /// The selection changed to one ferry did not set; empty when it was cleared.
     Selection(Vec<String>),
     /// An application pastes from the selection ferry set: write the item to `fd`, then close it.
-    Paste { mime: String, fd: OwnedFd },
+    Paste { mime: String, fd: ClipFd },
     /// The bridge stopped (the compositor ended the data device).
     Finished,
 }
 
-pub type Received = Pin<Box<dyn Future<Output = Result<OwnedFd, String>> + Send>>;
+pub type Received = Pin<Box<dyn Future<Output = Result<ClipFd, String>> + Send>>;
 
 /// The compositor's clipboard, as the net thread uses it. Both calls return at once.
 pub trait ClipBridge: Send {
@@ -65,14 +84,20 @@ impl ClipBackend {
     pub fn starter(self) -> Option<ClipStarter> {
         match self {
             Self::Off => None,
+            #[cfg(unix)]
             Self::Wayland => Some(Box::new(|tx| start_wayland(tx).map_err(|e| e.to_string()))),
+            // No Windows clipboard bridge yet: sharing stays off.
+            #[cfg(windows)]
+            Self::Wayland => None,
             Self::Custom(s) => Some(s),
         }
     }
 }
 
+#[cfg(unix)]
 struct WaylandBridge(ferry_clip::Clipboard);
 
+#[cfg(unix)]
 impl ClipBridge for WaylandBridge {
     fn offer(&self, mimes: Vec<String>) {
         self.0.offer(mimes);
@@ -90,6 +115,7 @@ impl ClipBridge for WaylandBridge {
     }
 }
 
+#[cfg(unix)]
 fn start_wayland(tx: mpsc::UnboundedSender<ClipEvent>) -> ferry_clip::Result<Box<dyn ClipBridge>> {
     let sink = move |ev: ferry_clip::ClipboardEvent| {
         let ev = match ev {
@@ -170,7 +196,7 @@ impl FakeClipboard {
     /// An application pastes `mime` from the selection ferry holds: the bytes it reads, up to
     /// EOF. Blocks; call it off the daemon's threads.
     pub fn paste(&self, mime: &str) -> std::io::Result<Vec<u8>> {
-        let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+        let (read, write) = pipe()?;
         {
             let f = self.lock();
             let tx =
@@ -203,7 +229,7 @@ impl ClipBridge for FakeClipboard {
         let data = self.lock().local.get(&mime).cloned();
         Box::pin(async move {
             let data = data.ok_or_else(|| format!("the selection has no {mime}"))?;
-            let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+            let (read, write) = pipe()
                 .map_err(|e| e.to_string())?;
             std::thread::spawn(move || {
                 let _ = std::fs::File::from(write).write_all(&data);

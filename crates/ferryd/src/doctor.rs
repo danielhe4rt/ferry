@@ -475,11 +475,17 @@ pub async fn collect(ctl: &Ctl) -> DoctorResult {
     let ipc = ctl.ipc.clone();
     let (hypr, globals, ufw_conf) = tokio::task::spawn_blocking(move || {
         let (hypr, globals) = match ipc {
+            #[cfg(unix)]
             Some(inst) => (
                 HyprFacts::read(Ok(inst)),
                 ferry_wl::probe_globals(&ferry_wl::Target::default())
                     .map(|g| g.into_iter().map(|g| g.interface).collect())
                     .map_err(|e| e.to_string()),
+            ),
+            #[cfg(windows)]
+            Some(inst) => (
+                HyprFacts::read(Ok(inst)),
+                Err("no Wayland on Windows".to_string()),
             ),
             None => {
                 let why = "input is off in this ferryd, or Hyprland was not found when it started";

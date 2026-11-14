@@ -132,8 +132,28 @@ pub fn system_lookup() -> Lookup {
     })
 }
 
+/// Windows: the addresses the routing table would send from, toward a public IPv4 and a
+/// public IPv6 address (a UDP `connect` sends nothing). Best effort.
+#[cfg(windows)]
+pub fn local_addrs() -> Vec<String> {
+    let probe = |bind: &str, to: &str| {
+        let s = std::net::UdpSocket::bind(bind).ok()?;
+        s.connect(to).ok()?;
+        let ip = s.local_addr().ok()?.ip();
+        (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
+    };
+    [
+        probe("0.0.0.0:0", "192.0.2.1:9"),
+        probe("[::]:0", "[2001:db8::1]:9"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Non-loopback addresses of interfaces that are up: IPv4 first, then global-looking IPv6.
 /// Best effort: an error yields an empty list.
+#[cfg(unix)]
 pub fn local_addrs() -> Vec<String> {
     use nix::net::if_::InterfaceFlags;
     let Ok(ifaces) = nix::ifaddrs::getifaddrs() else {

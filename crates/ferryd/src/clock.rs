@@ -5,7 +5,14 @@ use std::time::{Duration, Instant};
 
 use ferry_core::Micros;
 
+/// Now, on QueryPerformanceCounter (the hook stamps keys on the same clock), in µs.
+#[cfg(windows)]
+pub fn now() -> Micros {
+    Micros(ferry_win::monotonic_us())
+}
+
 /// Now, on `CLOCK_MONOTONIC`, in µs.
+#[cfg(unix)]
 pub fn now() -> Micros {
     let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     let secs = u64::try_from(t.tv_sec).unwrap_or(0);

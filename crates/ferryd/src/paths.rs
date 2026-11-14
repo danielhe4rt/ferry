@@ -54,7 +54,14 @@ fn absolute(p: Option<PathBuf>) -> Option<PathBuf> {
     p.filter(|p| p.is_absolute())
 }
 
+/// Windows: `$XDG_RUNTIME_DIR` (tests), or the pipe namespace. See [`Paths::socket_path`].
+#[cfg(windows)]
+pub fn runtime_dir(var: Option<PathBuf>) -> PathBuf {
+    absolute(var).unwrap_or_else(|| PathBuf::from(r"\\.\pipe"))
+}
+
 /// `$XDG_RUNTIME_DIR`, or `/run/user/<uid>` (architecture §7: a non-session start has no variable).
+#[cfg(unix)]
 pub fn runtime_dir(var: Option<PathBuf>) -> PathBuf {
     absolute(var).unwrap_or_else(|| {
         PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
@@ -62,6 +69,31 @@ pub fn runtime_dir(var: Option<PathBuf>) -> PathBuf {
 }
 
 impl Paths {
+    #[cfg(windows)]
+    pub fn from_env() -> Result<Self, PathsError> {
+        let env = PathEnv::from_process();
+        let var = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| p.is_absolute());
+        let (Some(roaming), Some(local)) = (var("APPDATA"), var("LOCALAPPDATA")) else {
+            return Self::resolve(env);
+        };
+        // `%APPDATA%\ferry\config.toml`, `%LOCALAPPDATA%\ferry\{data,state}`; an XDG variable
+        // still wins, as on Linux.
+        Ok(Self {
+            config_file: absolute(env.xdg_config_home)
+                .unwrap_or(roaming)
+                .join("ferry")
+                .join("config.toml"),
+            data_dir: absolute(env.xdg_data_home)
+                .map(|d| d.join("ferry"))
+                .unwrap_or_else(|| local.join("ferry").join("data")),
+            state_dir: absolute(env.xdg_state_home)
+                .map(|d| d.join("ferry"))
+                .unwrap_or_else(|| local.join("ferry").join("state")),
+            runtime_dir: runtime_dir(env.xdg_runtime_dir),
+        })
+    }
+
+    #[cfg(unix)]
     pub fn from_env() -> Result<Self, PathsError> {
         Self::resolve(PathEnv::from_process())
     }
@@ -97,8 +129,16 @@ impl Paths {
         self.runtime_dir.join("ferry")
     }
 
+    #[cfg(unix)]
     pub fn socket_path(&self) -> PathBuf {
         self.socket_dir().join("ferryd.sock")
+    }
+
+    /// Windows: a named pipe (see [`pipe_name`]); under a test's runtime dir, a pipe
+    /// named after that directory, so two daemons never meet.
+    #[cfg(windows)]
+    pub fn socket_path(&self) -> PathBuf {
+        pipe_name(&self.runtime_dir)
     }
 
     pub fn trusted_file(&self) -> PathBuf {
@@ -115,7 +155,7 @@ impl Paths {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -169,4 +209,24 @@ mod tests {
             Err(PathsError::NoHome)
         ));
     }
+}
+
+/// The pipe namespace, `\\.\pipe`.
+#[cfg(windows)]
+pub const PIPE_NAMESPACE: &str = r"\\.\pipe";
+
+/// The pipe of a runtime dir: `\\.\pipe\ferryd-<user>` for the pipe namespace itself, else
+/// one named after the directory. ferry-cli spells the same rule.
+#[cfg(windows)]
+pub fn pipe_name(runtime_dir: &Path) -> PathBuf {
+    let dir = runtime_dir.to_string_lossy();
+    if dir.eq_ignore_ascii_case(PIPE_NAMESPACE) {
+        let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
+        return PathBuf::from(format!(r"{PIPE_NAMESPACE}\ferryd-{user}"));
+    }
+    let tag: String = dir
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    PathBuf::from(format!(r"{PIPE_NAMESPACE}\ferryd-{tag}"))
 }

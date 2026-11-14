@@ -11,8 +11,12 @@
 
 use std::cell::RefCell;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener as StdListener, UnixStream as StdStream};
+#[cfg(unix)]
+pub use std::os::unix::net::UnixListener as StdListener;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream as StdStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -21,7 +25,8 @@ use ferry_core::api::{
     ResponseLine, Topic,
 };
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
@@ -46,10 +51,29 @@ impl Drop for SocketGuard {
     }
 }
 
+#[cfg(windows)]
+pub use win_pipe::{Acceptor, StdListener, bind, serve_connection};
+
+/// Accepts clients on the bound socket (inside the `ctl` runtime).
+#[cfg(unix)]
+pub struct Acceptor(tokio::net::UnixListener);
+
+#[cfg(unix)]
+impl Acceptor {
+    pub fn new(l: StdListener) -> io::Result<Self> {
+        tokio::net::UnixListener::from_std(l).map(Self)
+    }
+
+    pub async fn accept(&mut self) -> io::Result<UnixStream> {
+        self.0.accept().await.map(|(s, _)| s)
+    }
+}
+
 /// Creates the socket directory (0700) and binds the socket (0600).
 ///
 /// A second ferryd must not start while the first answers: a socket that accepts a connection
 /// is live. A socket file nothing answers is a leftover of a crash and is replaced.
+#[cfg(unix)]
 pub fn bind(paths: &Paths) -> Result<(StdListener, SocketGuard), StartError> {
     let dir = paths.socket_dir();
     let path = paths.socket_path();
@@ -216,6 +240,7 @@ impl Drop for Subscription<'_> {
 static NEXT_CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Serves one client until it closes.
+#[cfg(unix)]
 pub async fn serve_connection(stream: UnixStream, ctl: Rc<Ctl>) {
     match stream.peer_cred() {
         Ok(cred) if uid_allowed(cred.uid(), ctl.uid) => {}
@@ -233,8 +258,11 @@ pub async fn serve_connection(stream: UnixStream, ctl: Rc<Ctl>) {
     }
 }
 
-async fn serve(stream: UnixStream, ctl: &Ctl) -> io::Result<()> {
-    let (read, mut write) = stream.into_split();
+async fn serve<S>(stream: S, ctl: &Ctl) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite,
+{
+    let (read, mut write) = tokio::io::split(stream);
     let mut read = BufReader::new(read);
 
     let hello = {
@@ -367,6 +395,84 @@ async fn handle_line(ctl: &Ctl, conn: &ConnCtx, line: &[u8]) -> Vec<u8> {
                 );
             }
             response(id.unwrap_or(0), Err(error))
+        }
+    }
+}
+
+/// Windows: the socket is a named pipe, `\\.\pipe\ferryd-<user>`.
+///
+/// A pipe created by this process carries the default DACL (full access for this user,
+/// SYSTEM and Administrators), remote clients are refused, and the first instance is
+/// exclusive: a second ferryd fails to create it and reports `AlreadyRunning`.
+#[cfg(windows)]
+mod win_pipe {
+    use std::io;
+    use std::rc::Rc;
+
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
+
+    use super::SocketGuard;
+    use crate::ctl::Ctl;
+    use crate::error::StartError;
+    use crate::paths::Paths;
+
+    /// `ERROR_PIPE_BUSY`: every instance is taken, so a server runs.
+    const ERROR_PIPE_BUSY: i32 = 231;
+
+    /// The pipe's name; the first instance is created inside the `ctl` runtime.
+    #[derive(Debug)]
+    pub struct StdListener {
+        name: String,
+    }
+
+    pub fn bind(paths: &Paths) -> Result<(StdListener, SocketGuard), StartError> {
+        let path = paths.socket_path();
+        let name = path.to_string_lossy().into_owned();
+        match ClientOptions::new().open(&name) {
+            Ok(_) => return Err(StartError::AlreadyRunning(path)),
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                return Err(StartError::AlreadyRunning(path));
+            }
+            Err(_) => {}
+        }
+        // A pipe goes with its last handle: there is no file to remove when ferryd stops.
+        Ok((
+            StdListener { name },
+            SocketGuard {
+                path: std::path::PathBuf::new(),
+            },
+        ))
+    }
+
+    pub struct Acceptor {
+        name: String,
+        next: NamedPipeServer,
+    }
+
+    fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+        ServerOptions::new()
+            .first_pipe_instance(first)
+            .reject_remote_clients(true)
+            .create(name)
+    }
+
+    impl Acceptor {
+        pub fn new(l: StdListener) -> io::Result<Self> {
+            let next = create(&l.name, true)?;
+            Ok(Self { name: l.name, next })
+        }
+
+        pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+            self.next.connect().await?;
+            let fresh = create(&self.name, false)?;
+            Ok(std::mem::replace(&mut self.next, fresh))
+        }
+    }
+
+    /// Serves one client until it closes. Only this user can open the pipe (its DACL).
+    pub async fn serve_connection(stream: NamedPipeServer, ctl: Rc<Ctl>) {
+        if let Err(e) = super::serve(stream, &ctl).await {
+            tracing::debug!(error = %e, "socket client ended");
         }
     }
 }

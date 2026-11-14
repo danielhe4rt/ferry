@@ -1,6 +1,7 @@
 //! Atomic file writes and mode checks for ferryd's stores.
 
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -51,12 +52,17 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<(), StoreErr
             .suffix(".tmp")
             .tempfile_in(dir)?;
         tmp.write_all(bytes)?;
+        #[cfg(unix)]
         tmp.as_file()
             .set_permissions(std::fs::Permissions::from_mode(mode))?;
+        #[cfg(windows)]
+        let _ = mode;
         tmp.as_file().sync_all()?;
         tmp.persist(path).map_err(|e| e.error)?;
-        // Make the rename itself durable.
-        std::fs::File::open(dir)?.sync_all()
+        // Make the rename itself durable. Windows cannot open a directory as a file.
+        #[cfg(unix)]
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
     };
     go().map_err(|e| StoreError::io(path, e))
 }
@@ -71,11 +77,20 @@ pub fn read_optional(path: &Path) -> Result<Option<String>, StoreError> {
 }
 
 /// The permission bits of `path`.
+///
+/// Windows has no mode bits: files under the profile are this user's by their ACL, which
+/// reads as 0600.
+#[cfg(windows)]
+pub fn mode_of(path: &Path) -> io::Result<u32> {
+    std::fs::metadata(path).map(|_| 0o600)
+}
+
+#[cfg(unix)]
 pub fn mode_of(path: &Path) -> io::Result<u32> {
     Ok(std::fs::metadata(path)?.permissions().mode() & 0o7777)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

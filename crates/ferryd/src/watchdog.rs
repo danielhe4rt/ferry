@@ -18,13 +18,26 @@
 //! Without `WATCHDOG_USEC` (ferryd run by hand) nothing is sent; the threads still tick.
 
 use std::io;
+#[cfg(unix)]
 use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use sd_notify::NotifyState;
+#[cfg(unix)]
+pub use sd_notify::NotifyState;
+
+/// Windows has no service manager protocol: the states exist so callers spell one API, and
+/// every send is a no-op.
+#[cfg(windows)]
+#[derive(Debug, Clone)]
+pub enum NotifyState<'a> {
+    Ready,
+    Stopping,
+    Watchdog,
+    Status(&'a str),
+}
 
 use crate::clock;
 
@@ -197,6 +210,12 @@ pub enum Notifier {
 }
 
 impl Notifier {
+    #[cfg(windows)]
+    pub fn send(&self, _states: &[NotifyState]) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(unix)]
     pub fn send(&self, states: &[NotifyState]) -> io::Result<()> {
         match self {
             Notifier::Off => Ok(()),
@@ -209,6 +228,7 @@ impl Notifier {
     }
 }
 
+#[cfg(unix)]
 fn send_to(path: &std::path::Path, msg: &[u8]) -> io::Result<()> {
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::ffi::OsStrExt;
@@ -239,7 +259,10 @@ pub fn service_of_cgroup(text: &str) -> Option<String> {
 
 /// The interval systemd asked for (`WATCHDOG_USEC`, for this process), when it did.
 pub fn from_env() -> Option<Duration> {
-    sd_notify::watchdog_enabled()
+    #[cfg(unix)]
+    return sd_notify::watchdog_enabled();
+    #[cfg(windows)]
+    None
 }
 
 /// The heartbeat period for a watchdog interval: a quarter of it, but at most [`PERIOD`]. The

@@ -269,8 +269,11 @@ impl TrustStore {
             && mode & 0o077 != 0
         {
             tracing::warn!(path = %path.display(), mode = format!("{mode:04o}"), "trusted.toml is accessible by group or others; setting 0600");
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(MODE));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(MODE));
+            }
         }
         Self::parse(&text, path)
     }

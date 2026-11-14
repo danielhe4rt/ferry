@@ -7,6 +7,7 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -297,10 +298,11 @@ fn ensure_private_dir(dir: &Path) -> Result<(), IdentityError> {
             {
                 fs::create_dir_all(parent).map_err(io_err(parent))?;
             }
-            DirBuilder::new()
-                .mode(0o700)
-                .create(dir)
-                .map_err(io_err(dir))?;
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut b = DirBuilder::new();
+            #[cfg(unix)]
+            b.mode(0o700);
+            b.create(dir).map_err(io_err(dir))?;
             // the umask can only remove bits, never add group/other access to 0700
             check_private(dir)
         }
@@ -311,6 +313,15 @@ fn ensure_private_dir(dir: &Path) -> Result<(), IdentityError> {
     }
 }
 
+/// Windows: the per-user profile (`%LOCALAPPDATA%`) is private to the user by its inherited
+/// ACL; there are no mode bits to check.
+#[cfg(not(unix))]
+fn check_private(path: &Path) -> Result<(), IdentityError> {
+    fs::metadata(path).map_err(io_err(path))?;
+    Ok(())
+}
+
+#[cfg(unix)]
 fn check_private(path: &Path) -> Result<(), IdentityError> {
     let mode = fs::metadata(path)
         .map_err(io_err(path))?
@@ -333,12 +344,12 @@ fn write_private(path: &Path, data: &[u8]) -> Result<(), IdentityError> {
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     let _ = fs::remove_file(&tmp);
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(io_err(&tmp))?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut o = OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    o.mode(0o600);
+    let mut f = o.open(&tmp).map_err(io_err(&tmp))?;
     f.write_all(data).map_err(io_err(&tmp))?;
     f.sync_all().map_err(io_err(&tmp))?;
     drop(f);
@@ -351,7 +362,7 @@ fn write_private(path: &Path, data: &[u8]) -> Result<(), IdentityError> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

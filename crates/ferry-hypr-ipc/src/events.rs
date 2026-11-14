@@ -5,8 +5,12 @@
 //! [`EventStream::try_next_event`].
 
 use std::io::Read;
+#[cfg(unix)]
 use std::os::fd::{AsFd, BorrowedFd};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(windows)]
+use crate::nounix::UnixStream;
 
 use crate::{Error, Instance, Result};
 
@@ -111,13 +115,14 @@ impl EventStream {
     }
 }
 
+#[cfg(unix)]
 impl AsFd for EventStream {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.stream.as_fd()
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::Write;

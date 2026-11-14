@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 bytes = "=1.12.1"
-nix = { version = "=0.31.3", default-features = false, features = ["net", "socket", "uio"] }
+
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 quinn-proto = { version = "=0.11.19", default-features = false }
 ring = "=0.17.14"
@@ -24,6 +24,9 @@ thiserror = "=2.0.21"
 tokio = { version = "=1.53.3", features = ["rt", "macros", "sync", "time", "net"] }
 tracing = "=0.1.44"
 zeroize = "=1.9.1"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "=0.31.3", default-features = false, features = ["net", "socket", "uio"] }
 
 [dev-dependencies]
 # The stall test drives the source's own motion pacing (ferry_core::source::MotionPacer, A-04).
