@@ -7,7 +7,6 @@
 
 mod support;
 
-use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use ferry_core::api::ConfigSchema;
@@ -302,10 +301,7 @@ fn a_file_that_is_missing_or_lacks_the_section_is_made_to_say_it() {
         std::fs::read_to_string(&path).unwrap(),
         "[crossing]\nedge_dwell_ms = 120\n"
     );
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
-        0o644
-    );
+    assert_mode(&path, 0o644);
     // nothing else was left in the directory
     let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
         .unwrap()
@@ -321,8 +317,12 @@ fn a_file_that_is_missing_or_lacks_the_section_is_made_to_say_it() {
     d.shutdown();
 }
 
+/// Unix only: on Windows a symlink takes a privilege that the tests may not have.
+#[cfg(unix)]
 #[test]
 fn the_files_mode_and_a_link_to_it_are_kept() {
+    use std::os::unix::fs::PermissionsExt;
+
     let env = Env::new();
     // the user keeps the file in a dotfiles repository and links it
     let real = env.tmp.path().join("dotfiles/ferry.toml");
@@ -351,29 +351,25 @@ fn the_files_mode_and_a_link_to_it_are_kept() {
             .unwrap()
             .contains("edge_resistance_px = 7")
     );
-    assert_eq!(
-        std::fs::metadata(&real).unwrap().permissions().mode() & 0o7777,
-        0o600
-    );
+    assert_mode(&real, 0o600);
     d.shutdown();
 }
 
 #[test]
 fn a_file_that_cannot_be_written_is_read_only_and_nothing_changes() {
-    if rustix::process::getuid().is_root() {
-        return; // root writes anywhere
+    if writes_anywhere() {
+        return;
     }
     let env = Env::new();
     write_config(&env, FILE);
-    let dir = env.paths().config_file.parent().unwrap().to_path_buf();
     let d = start(&env);
     let mut c = Client::connect(d.socket_path());
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let blocked = Unwritable::new(&env.paths().config_file);
     let (code, message, hint) = c.error(
         "config.set",
         json!({"key": "crossing.edge_resistance_px", "value": 40}),
     );
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    drop(blocked);
     assert_eq!(code, "read_only", "{message}");
     assert!(hint.unwrap().contains("nothing was changed"));
     assert_eq!(config_text(&env), FILE);

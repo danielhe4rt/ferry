@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! The own-monitor watcher against a fake Hyprland: a runtime dir with `hypr/<sig>/.socket.sock`
 //! (answers `j/monitors all`) and `.socket2.sock` (we write events into it). Nothing here
 //! touches the real compositor.

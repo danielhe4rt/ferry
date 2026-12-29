@@ -18,11 +18,13 @@ pub struct KeymapNames {
 
 /// The include-form keymap of `names` (rules and options are not carried).
 pub fn keymap_from_names(names: &KeymapNames) -> Result<String> {
-    Ok(ferry_win::keymap::keymap_text(&ferry_win::keymap::XkbNames {
-        model: names.model.clone(),
-        layout: names.layout.clone(),
-        variant: names.variant.clone(),
-    }))
+    Ok(ferry_win::keymap::keymap_text(
+        &ferry_win::keymap::XkbNames {
+            model: names.model.clone(),
+            layout: names.layout.clone(),
+            variant: names.variant.clone(),
+        },
+    ))
 }
 
 /// The keymap of the active Windows layout.

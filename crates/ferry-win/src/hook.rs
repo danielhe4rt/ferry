@@ -1,4 +1,4 @@
-﻿//! Capture on Windows: what the InputCapture portal and EIS do on Hyprland, done with
+//! Capture on Windows: what the InputCapture portal and EIS do on Hyprland, done with
 //! low-level hooks and Raw Input on a thread of its own.
 //!
 //! | Portal / EIS | Here |
@@ -27,7 +27,9 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_NUMLOCK, VK_PAUSE, VK_RWIN};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_NUMLOCK, VK_PAUSE, VK_RWIN,
+};
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
     RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
@@ -75,13 +77,26 @@ pub enum Signal {
 pub enum Input {
     StartEmulating,
     StopEmulating,
-    Motion { dx: f32, dy: f32 },
+    Motion {
+        dx: f32,
+        dy: f32,
+    },
     /// evdev code; `t_us` on [`crate::monotonic_us`].
-    Key { code: u16, pressed: bool, t_us: u64 },
+    Key {
+        code: u16,
+        pressed: bool,
+        t_us: u64,
+    },
     /// evdev `BTN_*`.
-    Button { code: u16, pressed: bool },
+    Button {
+        code: u16,
+        pressed: bool,
+    },
     /// 120ths of a notch, positive down / right (the wire's sign).
-    Wheel { horizontal: bool, value120: i32 },
+    Wheel {
+        horizontal: bool,
+        value120: i32,
+    },
     BatchEnd,
     /// The XKB keymap of the active layout.
     Keymap(String),
@@ -118,7 +133,9 @@ pub struct Hook {
 
 impl std::fmt::Debug for Hook {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Hook").field("thread", &self.thread_id).finish()
+        f.debug_struct("Hook")
+            .field("thread", &self.thread_id)
+            .finish()
     }
 }
 
@@ -605,8 +622,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if code >= 0 {
         // SAFETY: for WH_MOUSE_LL, lparam points to an MSLLHOOKSTRUCT for this call.
         let m = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
-        if m.dwExtraInfo != FERRY_TAG
-            && with_state(|s| s.mouse(wparam as u32, m)).unwrap_or(false)
+        if m.dwExtraInfo != FERRY_TAG && with_state(|s| s.mouse(wparam as u32, m)).unwrap_or(false)
         {
             return 1;
         }

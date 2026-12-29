@@ -1,0 +1,4 @@
+# LF in every checkout, whatever core.autocrlf says: the shell scripts, the PKGBUILD and the
+# plugin's tests do not run with CRLF.
+* text=auto eol=lf
+*.png binary

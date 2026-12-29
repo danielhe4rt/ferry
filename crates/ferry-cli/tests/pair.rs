@@ -387,7 +387,10 @@ fn fake_ferryd(
 ) -> (std::path::PathBuf, std::thread::JoinHandle<Vec<String>>) {
     use std::io::{BufRead, BufReader, Write};
     let path = dir.join("fake-ferryd.sock");
-    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    // Windows: a pipe named after it
+    #[cfg(windows)]
+    let path = ferry_cli::client::socket_path_from(Some(path));
+    let listener = UnixListener::bind(&path).unwrap();
     let t = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let mut w = stream.try_clone().unwrap();

@@ -131,7 +131,9 @@ pub struct Portal {
 
 impl std::fmt::Debug for Portal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Portal").field("session", &self.path).finish()
+        f.debug_struct("Portal")
+            .field("session", &self.path)
+            .finish()
     }
 }
 
@@ -351,7 +353,10 @@ pub struct Logind;
 
 impl Logind {
     pub async fn connect() -> Result<Self, io::Error> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "no logind on Windows"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no logind on Windows",
+        ))
     }
 
     pub async fn next(&mut self) -> Option<SourceEvent> {

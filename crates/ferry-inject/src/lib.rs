@@ -1,4 +1,4 @@
-﻿// from gliff crates/hypr-input/src/lib.rs @ 089662f
+// from gliff crates/hypr-input/src/lib.rs @ 089662f
 //! Input injection into Hyprland: a virtual keyboard (with an xkb state that
 //! derives modifiers from key events) and one virtual pointer over the whole
 //! desktop (or, for the S8 control, one output-bound pointer per monitor).
@@ -78,8 +78,10 @@ mod thread;
 #[path = "win_thread.rs"]
 mod thread;
 
+#[cfg(unix)]
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use calloop::channel::SyncSender;

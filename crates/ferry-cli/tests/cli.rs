@@ -172,15 +172,17 @@ fn ferryd_not_running_is_exit_3_with_a_friendly_message() {
         assert_eq!(code, 3, "{args:?}: {err}");
         assert_eq!(out, "");
         assert!(err.contains("ferryd is not running"), "{err}");
-        assert!(err.contains("systemctl --user start ferryd"), "{err}");
+        assert!(err.contains(ferry_cli::client::START_FERRYD), "{err}");
     }
 }
 
+/// A pipe leaves no file behind, so there is nothing stale on Windows.
+#[cfg(unix)]
 #[test]
 fn a_stale_socket_is_also_exit_3() {
     let env = Env::new();
     std::fs::create_dir_all(env.paths().socket_dir()).unwrap();
-    drop(std::os::unix::net::UnixListener::bind(env.socket()).unwrap());
+    drop(UnixListener::bind(env.socket()).unwrap());
     let (code, _, err) = ferry(&env, &["status"]);
     assert_eq!(code, 3);
     assert!(err.contains("stale"), "{err}");
@@ -190,7 +192,7 @@ fn a_stale_socket_is_also_exit_3() {
 fn a_socket_that_is_not_ferryd_is_exit_1() {
     let env = Env::new();
     std::fs::create_dir_all(env.paths().socket_dir()).unwrap();
-    let listener = std::os::unix::net::UnixListener::bind(env.socket()).unwrap();
+    let listener = UnixListener::bind(env.socket()).unwrap();
     std::thread::spawn(move || {
         use std::io::Write;
         if let Ok((mut s, _)) = listener.accept() {
@@ -206,7 +208,7 @@ fn a_socket_that_is_not_ferryd_is_exit_1() {
 fn a_daemon_of_another_api_version_is_named() {
     let env = Env::new();
     std::fs::create_dir_all(env.paths().socket_dir()).unwrap();
-    let listener = std::os::unix::net::UnixListener::bind(env.socket()).unwrap();
+    let listener = UnixListener::bind(env.socket()).unwrap();
     std::thread::spawn(move || {
         use std::io::Write;
         if let Ok((mut s, _)) = listener.accept() {
@@ -414,19 +416,15 @@ impl std::io::Write for Failing {
 /// stdout whose reading end is already closed.
 #[test]
 fn a_closed_stdout_is_not_a_ferryd_error() {
-    use std::os::fd::OwnedFd;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     let env = Env::new();
     let d = env.daemon("desk");
-    let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let out = Command::new(env!("CARGO_BIN_EXE_ferry"))
-        .arg("status")
-        .env_clear()
-        .env("HOME", &env.home)
-        .env("XDG_RUNTIME_DIR", &env.run)
-        .stdout(Stdio::from(OwnedFd::from(writer)))
+    let out = env
+        .command(&["status"])
+        .stdout(Stdio::from(writer))
         .output()
         .unwrap();
     assert_eq!(text(&out.stderr), "");
@@ -579,7 +577,12 @@ fn config_set_checks_through_ferryd_and_get_reads_it_back() {
     let (code, out, _) = ferry(&env, &["config", "set", "peer.name", "true"]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("peer.name = true (saved; applies after systemctl --user restart ferryd)"),
+        out.contains("peer.name = true (saved; applies after ")
+            && out.contains(if cfg!(windows) {
+                "a restart of ferryd)"
+            } else {
+                "systemctl --user restart ferryd)"
+            }),
         "{out}"
     );
     assert_eq!(ferry(&env, &["config", "get", "peer.name"]).1, "true\n");

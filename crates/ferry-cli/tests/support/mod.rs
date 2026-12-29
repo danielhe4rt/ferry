@@ -1,11 +1,15 @@
 //! A daemon per temp HOME and XDG_RUNTIME_DIR, and the real `ferry` binary run against it.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
+#[cfg(unix)]
+pub use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use ferry_core::geom::{MonitorInfo, WireRect};
+#[cfg(windows)]
+pub use ferry_win::pipe::PipeListener as UnixListener;
 use ferryd::{Daemon, MonitorSource, Options, Paths};
 use serde_json::Value;
 
@@ -56,13 +60,19 @@ impl Env {
 
     /// Runs the `ferry` binary with this env's HOME and XDG_RUNTIME_DIR and nothing else.
     pub fn ferry(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_ferry"))
-            .args(args)
+        self.command(args).output().unwrap()
+    }
+
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ferry"));
+        c.args(args)
             .env_clear()
             .env("HOME", &self.home)
-            .env("XDG_RUNTIME_DIR", &self.run)
-            .output()
-            .unwrap()
+            .env("XDG_RUNTIME_DIR", &self.run);
+        // Windows' own libraries look here
+        #[cfg(windows)]
+        c.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+        c
     }
 
     pub fn ferry_json(&self, args: &[&str]) -> Value {
@@ -90,6 +100,18 @@ pub fn script(path: &Path, body: &str) {
         .unwrap()
         .success();
     assert!(ok, "install {}", path.display());
+}
+
+/// Asserts a file's or directory's permission bits; Windows has none.
+pub fn assert_mode(path: &Path, want: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, want, "{}: {mode:04o}", path.display());
+    }
+    #[cfg(windows)]
+    assert!(path.exists(), "{} ({want:04o})", path.display());
 }
 
 pub fn text(b: &[u8]) -> String {

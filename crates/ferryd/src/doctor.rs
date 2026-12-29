@@ -8,6 +8,8 @@
 use std::time::Duration;
 
 use ferry_core::api::{LinkState, StatusResult};
+#[cfg(any(windows, test))]
+use ferry_core::doctor::Level;
 use ferry_core::doctor::{Check, DoctorResult, version_at_least};
 
 use crate::ctl::Ctl;
@@ -503,30 +505,92 @@ pub async fn collect(ctl: &Ctl) -> DoctorResult {
         let why = format!("the doctor task failed: {e}");
         (HyprFacts::unavailable(&why), Err(why), None)
     });
-    DoctorResult {
-        checks: build(&Inputs {
-            status,
-            capture_on,
-            direct,
-            portal,
-            rezoning_for,
-            hypr,
-            globals,
-            ufw_conf,
-            service,
-            lock_budget_ms,
-        }),
+    let inputs = Inputs {
+        status,
+        capture_on,
+        direct,
+        portal,
+        rezoning_for,
+        hypr,
+        globals,
+        ufw_conf,
+        service,
+        lock_budget_ms,
+    };
+    let checks = build(&inputs);
+    #[cfg(windows)]
+    let checks = for_windows(checks, &inputs);
+    DoctorResult { checks }
+}
+
+/// The rows as a Windows peer means them. The ones about Hyprland and Wayland go: nothing there
+/// can be fixed on Windows, and the hooks and `SendInput` need neither. The firewall row speaks
+/// of Windows' own, and no fix names a Linux command.
+#[cfg(any(windows, test))]
+fn for_windows(checks: Vec<Check>, i: &Inputs) -> Vec<Check> {
+    const LINUX_ONLY: &[&str] = &[
+        "hyprland",
+        "globals",
+        "escape bind",
+        "release_pressed_on_close",
+        "unit",
+    ];
+    checks
+        .into_iter()
+        .filter(|c| !LINUX_ONLY.contains(&c.name.as_str()))
+        .map(|c| match c.name.as_str() {
+            "capture" if i.capture_on => windows_capture(i),
+            "barriers" if c.level != Level::Pass => Check {
+                fix: Some("`ferry release`, then check the monitors in Settings > Display".into()),
+                ..c
+            },
+            "firewall" => windows_firewall(i),
+            _ => c,
+        })
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+fn windows_capture(i: &Inputs) -> Check {
+    if i.portal.open {
+        return Check::pass("capture", "the input hooks are installed");
     }
+    match &i.portal.last_error {
+        Some(e) => Check::fail(
+            "capture",
+            format!(
+                "no input hooks; retrying (attempt {}): {e}",
+                i.portal.failures
+            ),
+            "stop ferryd and start it again",
+        ),
+        None => Check::warn("capture", "the input hooks are not installed yet", ""),
+    }
+}
+
+/// Windows' firewall is not read: a peer that got in is the only proof that it lets them.
+#[cfg(any(windows, test))]
+fn windows_firewall(i: &Inputs) -> Check {
+    let accepted = i.status.counters.get("inbound_accepted").copied();
+    if accepted.unwrap_or(0) > 0 {
+        return Check::pass("firewall", "a peer has connected in");
+    }
+    Check::warn(
+        "firewall",
+        "no peer has connected in yet, and Windows Firewall is not checked",
+        format!(
+            "allow ferryd.exe (UDP {}) in Windows Security > Firewall   (only if a peer must dial this machine)",
+            i.status.port
+        ),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
-    use ferry_core::api::{CaptureStatus, PeerRef, PeerStatus, Role};
-    use ferry_core::doctor::Level;
-
     use super::*;
+    use ferry_core::api::{CaptureStatus, PeerRef, PeerStatus, Role};
 
     fn status() -> StatusResult {
         StatusResult {
@@ -615,6 +679,47 @@ mod tests {
             assert_eq!(c.level, Level::Pass, "{c:?}");
         }
         assert_eq!(checks.len(), 11, "{checks:?}");
+    }
+
+    #[test]
+    fn windows_has_no_row_about_hyprland_and_no_linux_fix() {
+        // what a Windows ferryd reads: no compositor, no ufw
+        let why = "Hyprland was not found when it started";
+        let mut i = healthy();
+        i.hypr = HyprFacts::unavailable(why);
+        i.globals = Err(why.into());
+        i.ufw_conf = None;
+        let c = for_windows(build(&i), &i);
+        let names: Vec<_> = c.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "capture",
+                "barriers",
+                "port",
+                "firewall",
+                "lock check",
+                "peers",
+                "lock to this machine"
+            ]
+        );
+        // the firewall is not read, so it is not called open
+        assert_eq!(level(&c, "firewall"), Level::Warn);
+        assert!(c.iter().all(|c| c.level != Level::Fail), "{c:?}");
+        i.status.counters.insert("inbound_accepted".into(), 1);
+        assert_eq!(level(&for_windows(build(&i), &i), "firewall"), Level::Pass);
+
+        i.portal.open = false;
+        i.portal.last_error = Some("cannot install the low-level hooks (error 5)".into());
+        i.status.capture.gate = "barriers_failed".into();
+        let c = for_windows(build(&i), &i);
+        assert_eq!(level(&c, "capture"), Level::Fail);
+        assert_eq!(level(&c, "barriers"), Level::Fail);
+        for fix in c.iter().filter_map(|c| c.fix.as_deref()) {
+            for linux in ["systemctl", "hyprctl", "ufw", "pacman", "ferry setup"] {
+                assert!(!fix.contains(linux), "{fix}");
+            }
+        }
     }
 
     #[test]

@@ -30,9 +30,9 @@ toml = "=1.1.8"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.5", features = ["process"] }
 
-# The named-pipe client (src/pipe.rs).
+# The named-pipe client.
 [target.'cfg(windows)'.dependencies]
-tokio = { version = "=1.53.3", features = ["rt", "net", "time", "io-util"] }
+ferry-win = { path = "../ferry-win" }
 
 [dev-dependencies]
 ferry-net = { path = "../ferry-net" }

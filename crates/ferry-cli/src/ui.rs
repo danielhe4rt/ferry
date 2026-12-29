@@ -145,7 +145,10 @@ pub fn open(view: UiView, shell: &Shell) -> Result<(), UiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
 
     #[test]
     fn every_view_has_its_function() {
@@ -158,7 +161,8 @@ mod tests {
 
     #[test]
     fn what_the_shell_says_is_what_went_wrong() {
-        let status = ExitStatus::from_raw(1 << 8);
+        // exit code 1: Unix keeps it in the second byte
+        let status = ExitStatus::from_raw(if cfg!(windows) { 1 } else { 1 << 8 });
         let code = |said: &str| classify(said, status).code();
         assert_eq!(code("Target not found."), "plugin_not_loaded");
         assert_eq!(code("Target not found.\n"), "plugin_not_loaded");

@@ -3,6 +3,14 @@
 
 [graph]
 all-features = true
+# The platforms Ferry ships for. Without the list, the check also covers what wry and tray-icon
+# need only on macOS and on Linux's GTK, which is never built (ferry-ui is Windows only) and
+# partly under MPL-2.0 (cssparser, selectors, dtoa-short, option-ext).
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
 
 [advisories]
 # Unmaintained crates are reported but do not fail the gate; vulnerabilities do.

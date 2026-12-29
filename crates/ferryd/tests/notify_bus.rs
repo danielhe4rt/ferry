@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! The one test that reaches a D-Bus: ferryd's notification client against a
 //! fake `org.freedesktop.Notifications` on a **private** session bus.
 //!

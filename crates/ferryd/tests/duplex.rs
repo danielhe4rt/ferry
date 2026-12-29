@@ -435,16 +435,12 @@ fn status_carries_every_step_6_field_at_once() {
 /// With the old order nothing closes: the write fails first and the peer never notices.
 #[test]
 fn unpair_closes_the_connection_before_it_writes_and_puts_the_pin_back_if_that_fails() {
-    use std::os::unix::fs::PermissionsExt;
-
     let mut r = Rig::new(&[]);
     let trusted = r.env.paths().trusted_file();
-    let dir = trusted.parent().unwrap().to_path_buf();
     let before = std::fs::read_to_string(&trusted).unwrap();
-    // a directory that cannot take the temporary file `trusted.toml` is replaced through
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let blocked = Unwritable::new(&trusted);
     let (code, ..) = r.c.error("unpair", json!({"peer": "fake"}));
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    drop(blocked);
     assert_eq!(code, "internal");
 
     // the peer saw the close first: code 4, unpaired

@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! A host name is resolved off the net thread's loop (exit stream). `getaddrinfo` can wait
 //! seconds for DNS or mDNS (nss-mdns about 5 s); the loop beats the daemon watchdog
 //! (`WatchdogSec=2s`), so a lookup inside it would stall the beat, systemd would kill ferryd, and

@@ -32,7 +32,7 @@ use ferry_inject::{
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     if let Err(why) = refuse_outside_lab() {
         eprintln!("{why}");
         return ExitCode::from(2);

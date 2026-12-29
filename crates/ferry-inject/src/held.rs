@@ -39,14 +39,17 @@ impl HeldSet {
         self.buttons.iter().copied()
     }
 
+    #[cfg(any(unix, test))]
     pub(crate) fn key_count(&self) -> usize {
         self.keys.len()
     }
 
+    #[cfg(any(unix, test))]
     pub(crate) fn first_key(&self) -> Option<u32> {
         self.keys.first().copied()
     }
 
+    #[cfg(any(unix, test))]
     pub(crate) fn first_button(&self) -> Option<u32> {
         self.buttons.first().copied()
     }

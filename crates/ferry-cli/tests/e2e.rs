@@ -117,12 +117,11 @@ fn two_daemons_pair_through_the_cli() {
     assert_eq!(layout["peers"][1]["online"], true);
 
     // persisted with private modes
-    use std::os::unix::fs::PermissionsExt;
-    let mode = |p: std::path::PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
-    assert_eq!(mode(ea.paths().trusted_file()), 0o600);
-    assert_eq!(mode(ea.paths().data_dir.join("key.der")), 0o600);
-    assert_eq!(mode(ea.paths().data_dir.join("cert.der")), 0o600);
-    assert_eq!(mode(ea.paths().data_dir), 0o700);
+    let data = ea.paths().data_dir;
+    assert_mode(&ea.paths().trusted_file(), 0o600);
+    assert_mode(&data.join("key.der"), 0o600);
+    assert_mode(&data.join("cert.der"), 0o600);
+    assert_mode(&data, 0o700);
 
     // alpha stops; beta says so, and the CLI against alpha now says ferryd is not running
     da.shutdown();

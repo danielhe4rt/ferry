@@ -1,4 +1,4 @@
-﻿//! Whole-desktop pointer mapping (new in ferry, not in gliff): turn a global
+//! Whole-desktop pointer mapping (new in ferry, not in gliff): turn a global
 //! logical position into `motion_absolute` arguments for either one unbound
 //! pointer or one output-bound pointer per monitor. Pure logic.
 

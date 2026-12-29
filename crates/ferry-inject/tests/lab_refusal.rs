@@ -24,13 +24,13 @@ fn drill_refuses_outside_a_lab_before_opening_a_device() {
         return;
     }
     let exe = std::env::current_exe().expect("test exe path");
+    // `examples/` is in the profile directory; how deep this test sits below it depends on cargo
+    let name = format!("examples/drill{}", std::env::consts::EXE_SUFFIX);
     let drill = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("target profile dir")
-        .join("examples")
-        .join(format!("drill{}", std::env::consts::EXE_SUFFIX));
-    assert!(drill.exists(), "example not built: {}", drill.display());
+        .ancestors()
+        .map(|dir| dir.join(&name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| panic!("{name} is not built above {}", exe.display()));
     for sub in ["hold", "aim", "keymap", "flood"] {
         let out = Command::new(&drill)
             .arg(sub)

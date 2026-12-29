@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! The panic hook asks for the shutdown at once, even when Hyprland's IPC is
 //! wedged. One test in its own binary, because it installs the process-wide panic hook. IPC goes
 //! to a fake Hyprland under the temp runtime dir and the portal is the fake one: nothing here

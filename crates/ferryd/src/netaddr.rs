@@ -1,6 +1,8 @@
 //! `host[:port]` as `ferry trust --addr` takes it, and the machine's own addresses for `ferry id`.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+#[cfg(unix)]
+use std::net::Ipv4Addr;
+use std::net::{IpAddr, SocketAddr};
 
 /// A parsed `host[:port]`. The host may be an IP address or a name.
 #[derive(Debug, Clone, PartialEq, Eq)]

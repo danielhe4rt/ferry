@@ -538,6 +538,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_loose_file_is_tightened() {
         use std::os::unix::fs::PermissionsExt;

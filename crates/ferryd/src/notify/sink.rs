@@ -51,6 +51,10 @@ pub(crate) enum SinkError {
     #[error("no notification daemon answers: {0}")]
     Unavailable(String),
     /// A daemon answered with an error.
+    #[cfg_attr(
+        windows,
+        expect(dead_code, reason = "Windows has no notification daemon yet")
+    )]
     #[error("the notification daemon refused the call: {0}")]
     Refused(String),
 }

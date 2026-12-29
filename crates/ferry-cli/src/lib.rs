@@ -12,8 +12,6 @@ pub mod config;
 pub mod doctor;
 pub mod fingerprint;
 pub mod pair;
-#[cfg(windows)]
-mod pipe;
 pub mod render;
 pub mod setup;
 pub mod ui;

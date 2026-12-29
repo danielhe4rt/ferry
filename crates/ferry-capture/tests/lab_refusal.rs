@@ -24,13 +24,13 @@ fn capture_probe_refuses_outside_a_lab_before_touching_the_portal() {
         return;
     }
     let exe = std::env::current_exe().expect("test exe path");
+    // `examples/` is in the profile directory; how deep this test sits below it depends on cargo
+    let name = format!("examples/capture-probe{}", std::env::consts::EXE_SUFFIX);
     let probe = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("target profile dir")
-        .join("examples")
-        .join(format!("capture-probe{}", std::env::consts::EXE_SUFFIX));
-    assert!(probe.exists(), "example not built: {}", probe.display());
+        .ancestors()
+        .map(|dir| dir.join(&name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| panic!("{name} is not built above {}", exe.display()));
     for args in [
         &["run", "--edge", "right"][..],
         &["lock"],

@@ -9,7 +9,8 @@
 //! | [`screen`] | Hyprland IPC `monitors`, `cursorpos`, warp |
 //! | [`session`] | the IPC lock check (hyprlock) |
 //! | [`keymap`] | the EIS keymap (an XKB text the Linux peers compile) |
-//! 
+//! | [`pipe`] | ferryd's Unix socket: the private named pipe and its blocking client |
+//!
 #![cfg_attr(not(windows), allow(unused))]
 
 #[cfg(windows)]
@@ -18,9 +19,11 @@ pub mod clipboard;
 pub mod hook;
 #[cfg(windows)]
 pub mod inject;
-pub mod keys;
 #[cfg(windows)]
 pub mod keymap;
+pub mod keys;
+#[cfg(windows)]
+pub mod pipe;
 #[cfg(windows)]
 pub mod screen;
 #[cfg(windows)]

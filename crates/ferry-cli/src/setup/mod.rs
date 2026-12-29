@@ -118,8 +118,15 @@ pub fn omarchy_path_from(var: Option<PathBuf>) -> PathBuf {
 impl Env {
     pub fn from_process() -> Result<Self, SetupError> {
         let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
-        let (home, config_home, data_home) =
-            home_dirs(var("HOME"), var("XDG_CONFIG_HOME"), var("XDG_DATA_HOME"))?;
+        // Windows sets no HOME; ferryd's own rule puts the files under these (`Paths::from_env`).
+        let or = |k: &str, windows: &str| {
+            var(k).or_else(|| cfg!(windows).then(|| var(windows)).flatten())
+        };
+        let (home, config_home, data_home) = home_dirs(
+            or("HOME", "USERPROFILE"),
+            or("XDG_CONFIG_HOME", "APPDATA"),
+            or("XDG_DATA_HOME", "LOCALAPPDATA"),
+        )?;
         let ferryd = std::env::current_exe()
             .ok()
             .and_then(|e| e.parent().map(|d| d.join("ferryd")))
@@ -1433,12 +1440,21 @@ mod tests {
     }
 
     /// `$OMARCHY_PATH` counts when it is an absolute path, as in Omarchy's own Hyprland config.
+    /// `/x` as an absolute path here: Windows' have a drive.
+    fn abs(path: &str) -> PathBuf {
+        PathBuf::from(if cfg!(windows) {
+            format!("C:{path}")
+        } else {
+            path.to_string()
+        })
+    }
+
     #[test]
     fn omarchy_path_is_the_variable_or_the_package_location() {
         let p = |s: &str| Some(PathBuf::from(s));
         assert_eq!(
-            omarchy_path_from(p("/home/me/omarchy")),
-            PathBuf::from("/home/me/omarchy")
+            omarchy_path_from(Some(abs("/home/me/omarchy"))),
+            abs("/home/me/omarchy")
         );
         for unset in [None, p(""), p("omarchy")] {
             assert_eq!(
@@ -1468,24 +1484,22 @@ mod tests {
     /// when absolute.
     #[test]
     fn the_home_rules_are_ferryds() {
-        let p = |s: &str| Some(PathBuf::from(s));
+        let p = |s: &str| Some(abs(s));
+        let relative = || Some(PathBuf::from("relative"));
         assert!(matches!(
             home_dirs(None, p("/x/config"), p("/x/data")),
             Err(SetupError::NoHome)
         ));
         assert!(matches!(
-            home_dirs(p("relative"), None, None),
+            home_dirs(relative(), None, None),
             Err(SetupError::NoHome)
         ));
         let (home, config, data) = home_dirs(p("/h"), None, None).unwrap();
         assert_eq!(
             (home, config, data),
-            ("/h".into(), "/h/.config".into(), "/h/.local/share".into())
+            (abs("/h"), abs("/h/.config"), abs("/h/.local/share"))
         );
-        let (_, config, data) = home_dirs(p("/h"), p("/x/config"), p("relative")).unwrap();
-        assert_eq!(
-            (config, data),
-            ("/x/config".into(), "/h/.local/share".into())
-        );
+        let (_, config, data) = home_dirs(p("/h"), p("/x/config"), relative()).unwrap();
+        assert_eq!((config, data), (abs("/x/config"), abs("/h/.local/share")));
     }
 }

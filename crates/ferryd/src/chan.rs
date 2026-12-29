@@ -19,7 +19,6 @@
 //! their own, which only the capture thread fills, so nothing `net` sends can crowd out a
 //! `Release`. `ctl` never awaits `net` from its main loop either.
 
-
 use ferry_core::PeerId;
 use ferry_core::api::LinkState;
 use ferry_core::geom::{Layout, MonitorInfo};

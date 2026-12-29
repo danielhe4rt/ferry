@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Idle wake-ups of the heartbeat alone: its budget is 4 per second, of NFR-RES-01's ≤ 10 for a
 //! connected daemon with capture on. With `WatchdogSec=2s` the heartbeat costs `ctl`
 //! two wake-ups a second (the `WATCHDOG=1` sends, every 500 ms) and `capture` and `net` one each

@@ -72,7 +72,11 @@ impl Paths {
     #[cfg(windows)]
     pub fn from_env() -> Result<Self, PathsError> {
         let env = PathEnv::from_process();
-        let var = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| p.is_absolute());
+        let var = |k: &str| {
+            std::env::var_os(k)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        };
         let (Some(roaming), Some(local)) = (var("APPDATA"), var("LOCALAPPDATA")) else {
             return Self::resolve(env);
         };

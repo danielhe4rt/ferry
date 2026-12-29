@@ -255,6 +255,7 @@ impl LayoutStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::fsutil::mode_of;
     use ferry_core::anchor::Remembered;
     use ferry_core::geom::WireRect;
@@ -377,6 +378,7 @@ mod tests {
         );
         s.set_known(id(2), vec![mon("eDP-1", 0, 0, 1366, 768)]);
         s.save(&path).unwrap();
+        #[cfg(unix)]
         assert_eq!(mode_of(&path).unwrap(), 0o644);
         assert_eq!(LayoutStore::load(&path, id(1)).unwrap(), s);
         let text = std::fs::read_to_string(&path)

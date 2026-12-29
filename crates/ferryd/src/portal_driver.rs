@@ -24,9 +24,9 @@
 use std::time::Duration;
 
 use calloop::channel::SyncSender;
-use ferry_capture::{EisHandle, Logind, Portal, PortalError, PortalSignal};
 #[cfg(unix)]
 use ferry_capture::release_input_capture;
+use ferry_capture::{EisHandle, Logind, Portal, PortalError, PortalSignal};
 use ferry_core::source::{LockCheck, PortalCmd, SourceEvent};
 use ferry_hypr_ipc::Instance;
 use tokio::sync::{mpsc, oneshot};
@@ -124,6 +124,10 @@ pub(crate) struct Driver<B: Backend = Xdg> {
     backend: B,
     ipc: Option<Instance>,
     /// `[safety] lock_check_budget_ms`: every lock check, per activation and per poll.
+    #[cfg_attr(
+        windows,
+        expect(dead_code, reason = "Windows asks its session, not Hyprland")
+    )]
     lock_budget: Duration,
     capture: SyncSender<CaptureCmd>,
     live: SharedLive,
@@ -137,8 +141,6 @@ pub(crate) struct Driver<B: Backend = Xdg> {
     sleep_deadline: Option<tokio::time::Instant>,
 }
 
-/// `release_input_capture()` over Hyprland IPC, on the blocking pool. `ferry release` and a full
-/// driver queue run it on a task of their own, outside the driver's queue.
 /// logind's sleep inhibitor: held while a sleep waits for the release.
 #[cfg(unix)]
 type Inhibitor = std::os::fd::OwnedFd;
@@ -153,6 +155,8 @@ pub(crate) async fn ipc_release(_ipc: Option<Instance>) {
     }
 }
 
+/// `release_input_capture()` over Hyprland IPC, on the blocking pool. `ferry release` and a full
+/// driver queue run it on a task of their own, outside the driver's queue.
 #[cfg(unix)]
 pub(crate) async fn ipc_release(ipc: Option<Instance>) {
     let Some(ipc) = ipc else {
@@ -590,6 +594,7 @@ pub fn repeat_hold_after(repeat_delay_ms: u32) -> u32 {
 mod tests {
     use super::*;
 
+    use std::os::fd::OwnedFd;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 

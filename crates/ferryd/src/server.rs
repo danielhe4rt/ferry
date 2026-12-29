@@ -17,7 +17,9 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt}
 pub use std::os::unix::net::UnixListener as StdListener;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream as StdStream;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use ferry_core::api::{
@@ -32,8 +34,10 @@ use tokio::sync::mpsc;
 
 use crate::api;
 use crate::ctl::Ctl;
+#[cfg(unix)]
 use crate::error::StartError;
 use crate::events::EventQueue;
+#[cfg(unix)]
 use crate::paths::Paths;
 
 /// One request line may not exceed this; a longer one closes the connection.
@@ -399,72 +403,72 @@ async fn handle_line(ctl: &Ctl, conn: &ConnCtx, line: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Windows: the socket is a named pipe, `\\.\pipe\ferryd-<user>`.
+/// Windows: the socket is a named pipe, `\\.\pipe\ferryd-<user>` ([`ferry_win::pipe`]).
 ///
-/// A pipe created by this process carries the default DACL (full access for this user,
-/// SYSTEM and Administrators), remote clients are refused, and the first instance is
-/// exclusive: a second ferryd fails to create it and reports `AlreadyRunning`.
+/// Its DACL admits this user, SYSTEM and Administrators only, remote clients are refused, and
+/// the first instance is exclusive: a second ferryd fails to create it and reports
+/// `AlreadyRunning`.
 #[cfg(windows)]
 mod win_pipe {
     use std::io;
+    use std::path::PathBuf;
     use std::rc::Rc;
 
-    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
+    use ferry_win::pipe::{self, Instance};
+    use tokio::net::windows::named_pipe::NamedPipeServer;
 
     use super::SocketGuard;
     use crate::ctl::Ctl;
     use crate::error::StartError;
     use crate::paths::Paths;
 
-    /// `ERROR_PIPE_BUSY`: every instance is taken, so a server runs.
-    const ERROR_PIPE_BUSY: i32 = 231;
-
-    /// The pipe's name; the first instance is created inside the `ctl` runtime.
+    /// The pipe's first instance, made before the `ctl` runtime exists.
     #[derive(Debug)]
     pub struct StdListener {
-        name: String,
+        name: PathBuf,
+        first: Instance,
     }
 
+    /// Claims the pipe's name. One step, so of two ferryd that start together one is refused
+    /// here, before it writes anything.
     pub fn bind(paths: &Paths) -> Result<(StdListener, SocketGuard), StartError> {
-        let path = paths.socket_path();
-        let name = path.to_string_lossy().into_owned();
-        match ClientOptions::new().open(&name) {
-            Ok(_) => return Err(StartError::AlreadyRunning(path)),
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
-                return Err(StartError::AlreadyRunning(path));
+        let name = paths.socket_path();
+        let first = pipe::create(&name, true).map_err(|source| {
+            if pipe::is_taken(&source) {
+                StartError::AlreadyRunning(name.clone())
+            } else {
+                StartError::Socket {
+                    path: name.clone(),
+                    source,
+                }
             }
-            Err(_) => {}
-        }
+        })?;
         // A pipe goes with its last handle: there is no file to remove when ferryd stops.
         Ok((
-            StdListener { name },
+            StdListener { name, first },
             SocketGuard {
-                path: std::path::PathBuf::new(),
+                path: PathBuf::new(),
             },
         ))
     }
 
     pub struct Acceptor {
-        name: String,
+        name: PathBuf,
         next: NamedPipeServer,
-    }
-
-    fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-        ServerOptions::new()
-            .first_pipe_instance(first)
-            .reject_remote_clients(true)
-            .create(name)
     }
 
     impl Acceptor {
         pub fn new(l: StdListener) -> io::Result<Self> {
-            let next = create(&l.name, true)?;
-            Ok(Self { name: l.name, next })
+            Ok(Self {
+                next: l.first.into_server()?,
+                name: l.name,
+            })
         }
 
+        /// The next client, which may have left already: its first read then ends.
         pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
             self.next.connect().await?;
-            let fresh = create(&self.name, false)?;
+            let fresh = pipe::create(&self.name, false)?.into_server()?;
             Ok(std::mem::replace(&mut self.next, fresh))
         }
     }
@@ -473,6 +477,57 @@ mod win_pipe {
     pub async fn serve_connection(stream: NamedPipeServer, ctl: Rc<Ctl>) {
         if let Err(e) = super::serve(stream, &ctl).await {
             tracing::debug!(error = %e, "socket client ended");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::time::Duration;
+
+        use ferry_win::pipe::PipeStream;
+
+        use super::*;
+
+        fn paths(dir: &tempfile::TempDir) -> Paths {
+            Paths::under_home(dir.path(), dir.path())
+        }
+
+        #[test]
+        fn a_second_bind_is_already_running() {
+            let dir = tempfile::tempdir().unwrap();
+            let held = bind(&paths(&dir)).unwrap();
+            assert!(matches!(
+                bind(&paths(&dir)),
+                Err(StartError::AlreadyRunning(_))
+            ));
+            drop(held);
+            bind(&paths(&dir)).unwrap();
+        }
+
+        /// A client that comes and goes before `accept` runs leaves its instance unusable; the
+        /// next client must still get in.
+        #[test]
+        fn a_client_that_left_early_does_not_block_the_next() {
+            let dir = tempfile::tempdir().unwrap();
+            let name = paths(&dir).socket_path();
+            let (l, _guard) = bind(&paths(&dir)).unwrap();
+            drop(PipeStream::connect(&name).unwrap());
+            let next = std::thread::spawn(move || PipeStream::connect(name).unwrap());
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let mut a = Acceptor::new(l).unwrap();
+                // the one that left, then the one that waits
+                for _ in 0..2 {
+                    tokio::time::timeout(Duration::from_secs(5), a.accept())
+                        .await
+                        .expect("accept hangs")
+                        .unwrap();
+                }
+            });
+            drop(next.join().unwrap());
         }
     }
 }

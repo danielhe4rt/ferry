@@ -1212,6 +1212,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_link_is_ours_only_when_it_points_at_the_package() {
         let d = tempfile::tempdir().unwrap();

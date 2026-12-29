@@ -3,8 +3,9 @@
 Share one keyboard and mouse between Hyprland machines on your local network. Push the pointer off
 the edge of one screen and it continues on the next machine; the keyboard follows the pointer.
 
-Ferry is built only for **Hyprland on [Omarchy](https://omarchy.org/)**. It has a Rust daemon
-(`ferryd`), a `ferry` command-line tool, and an Omarchy shell plugin for the bar.
+Ferry is built for **Hyprland on [Omarchy](https://omarchy.org/)**. It has a Rust daemon
+(`ferryd`), a `ferry` command-line tool, and an Omarchy shell plugin for the bar. A **Windows**
+machine can join too, with a tray icon in place of the bar: see [Windows](#windows).
 
 > **Status: 0.1.0, an early preview.** It is used daily between two machines. Expect rough edges,
 > and run the same Ferry version on every machine.
@@ -130,6 +131,40 @@ Ferry also releases by itself:
 - If a peer goes silent, held keys are released on the other machine within about 650 ms.
 - Ferry never captures input while the screen is locked.
 
+## Windows
+
+The Windows port is newer than the rest and has no installer yet. It needs Windows 11, the
+WebView2 runtime (part of Windows 11), and Rust with the MSVC toolchain to build:
+
+```powershell
+cargo build --release -p ferryd -p ferry-cli -p ferry-ui
+```
+
+Start `target\release\ferryd.exe` and leave its console open: it logs there. Then start
+`target\release\ferry-ui.exe` for the tray icon and the panel (`--tray` starts it hidden), and
+pair and arrange as in steps 3 and 4 above. Windows Firewall asks about `ferryd.exe` once; allow
+it on private networks if another machine must connect to this one. `ferry.exe doctor` checks the
+machine.
+
+To run it from another folder, copy the three programs there with `crates\ferry-ui\web` and
+`plugin` beside them.
+
+| | On Windows |
+|---|---|
+| Escape chord | `Win+Ctrl+Esc` |
+| Settings | `%APPDATA%\ferry\config.toml` |
+| Keys, peers and layout | `%LOCALAPPDATA%\ferry\data` and `%LOCALAPPDATA%\ferry\state` |
+| The panel's log | `%LOCALAPPDATA%\ferry\ferry-ui.log` |
+
+What differs from Linux:
+
+- **No clipboard sharing, no desktop notifications**, and nothing starts `ferryd` at sign-in.
+- `ferry setup` and `ferry ui` are for Linux. Open the panel from the tray icon.
+- Locking the screen or a UAC prompt ends a crossing. Input does not reach windows that run as
+  administrator unless `ferryd` does too.
+- A keyboard layout Ferry does not know is sent to the other machine as `us`. It knows the
+  common European ones, US-International, Dvorak, ABNT2, Latin American, Japanese and Korean.
+
 ## Commands
 
 | Command | What it does |
@@ -179,7 +214,8 @@ sudo pacman -R ferry
 
 ## Known limitations
 
-- **Hyprland on Omarchy only.** Other compositors, macOS and Windows are out of scope.
+- **Hyprland on Omarchy, and Windows 11.** Other compositors and macOS are out of scope. The
+  Windows port does less than the Linux one: see [Windows](#windows).
 - **Same version on every machine.** Mixed versions are not tested.
 - **Clipboard: text and images, no files.** A copy goes to the machine the pointer last crossed
   to or came from, and its data moves only when something pastes there (at most 32 MiB by

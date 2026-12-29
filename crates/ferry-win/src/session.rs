@@ -1,4 +1,4 @@
-﻿//! Is this session's desktop the one the user sees? The Windows counterpart of the hyprlock
+//! Is this session's desktop the one the user sees? The Windows counterpart of the hyprlock
 //! check: while the workstation is locked, or the secure desktop (UAC, Ctrl+Alt+Del) is up,
 //! low-level hooks see nothing and `SendInput` is refused, so ferry must not start a crossing
 //! and must end any it runs.
@@ -52,12 +52,7 @@ pub fn repeat_delay_ms() -> Option<u32> {
     let mut index: u32 = 0;
     // SAFETY: SPI_GETKEYBOARDDELAY writes one u32 to the pointer.
     let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETKEYBOARDDELAY,
-            0,
-            (&mut index as *mut u32).cast(),
-            0,
-        )
+        SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, (&mut index as *mut u32).cast(), 0)
     };
     (ok != 0).then(|| 250 * (index.min(3) + 1))
 }

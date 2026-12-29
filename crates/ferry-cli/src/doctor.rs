@@ -13,7 +13,7 @@ use std::time::Duration;
 use ferry_core::api::Request;
 use ferry_core::doctor::{Check, DoctorResult, Level, version_at_least};
 
-use crate::client::{Client, ClientError};
+use crate::client::{Client, ClientError, FERRYD_LOG, RESTART_FERRYD, START_FERRYD};
 use crate::setup::{Env, config_port, fsx};
 
 /// The oldest xdph with the InputCapture portal ferry was tested against.
@@ -97,19 +97,30 @@ pub fn collect(socket: &Path, env: &Env) -> DoctorResult {
                 Err(e) => checks.push(Check::fail(
                     "daemon",
                     format!("ferryd could not run its checks: {e}"),
-                    "journalctl --user -u ferryd",
+                    FERRYD_LOG,
                 )),
             }
         }
         Err(e) => checks.push(daemon_down(&e)),
     }
+    checks.push(key_files(env));
+    // systemd, the portal's package, the Omarchy plugin, the session bus and ufw: Windows has
+    // none of them, and a row about one would name a fix that cannot be done.
+    if !cfg!(windows) {
+        linux_checks(env, &remote, &mut checks);
+    }
+    checks.extend(remote);
+    checks.sort_by_key(|c| rank(&c.name));
+    DoctorResult { checks }
+}
+
+fn linux_checks(env: &Env, remote: &[Check], checks: &mut Vec<Check>) {
     let daemon_up = !remote.is_empty();
     if !remote.iter().any(|c| c.name == "unit") {
         // ferryd names the unit only when it runs under one other than ferryd.service.
         checks.push(unit(env, daemon_up));
     }
     checks.push(xdph(env));
-    checks.push(key_files(env));
     checks.push(crate::setup::plugin::doctor_check(env));
     checks.push(notifications(env));
     if !remote.iter().any(|c| c.name == "firewall") {
@@ -121,9 +132,6 @@ pub fn collect(socket: &Path, env: &Env) -> DoctorResult {
             None,
         ));
     }
-    checks.extend(remote);
-    checks.sort_by_key(|c| rank(&c.name));
-    DoctorResult { checks }
 }
 
 /// The `daemon` row of a ferryd that answers. After a package upgrade the running ferryd is still
@@ -135,7 +143,7 @@ pub fn daemon_check(version: &str, api: u32, ours: &str) -> Check {
         Check::warn(
             "daemon",
             format!("ferryd {version}, api {api}, but this ferry is {ours}"),
-            "systemctl --user restart ferryd",
+            RESTART_FERRYD,
         )
     }
 }
@@ -154,7 +162,11 @@ fn daemon_down(e: &ClientError) -> Check {
                 .unwrap_or_default()
                 .to_string(),
         },
-        "systemctl --user start ferryd   (or `ferry setup`)",
+        if cfg!(windows) {
+            START_FERRYD.to_string()
+        } else {
+            format!("{START_FERRYD}   (or `ferry setup`)")
+        },
     )
 }
 
@@ -408,15 +420,29 @@ fn notifications(env: &Env) -> Check {
     }
 }
 
+/// Windows has no mode bits: the files are private by the permissions they inherit from the
+/// user's profile, which this does not read.
+#[cfg(windows)]
+fn key_files(env: &Env) -> Check {
+    // `%LOCALAPPDATA%\ferry\data`, or `$XDG_DATA_HOME/ferry`
+    let dir = env.data_home.join("ferry");
+    let made = [dir.join("data"), dir]
+        .iter()
+        .any(|d| d.join("key.der").exists());
+    Check::pass(
+        "key files",
+        if made {
+            "in the user's profile, with the permissions it gives them (not checked)"
+        } else {
+            "none yet: ferryd creates them on its first start"
+        },
+    )
+}
+
 /// The key and certificate are 0600 and their directory 0700.
+#[cfg(unix)]
 fn key_files(env: &Env) -> Check {
     let dir = env.data_home.join("ferry");
-    // Windows: the profile's ACL keeps the files this user's; there are no mode bits.
-    #[cfg(windows)]
-    let mode = |p: &Path| {
-        std::fs::metadata(p).map(|m| if m.is_dir() { 0o700 } else { 0o600 })
-    };
-    #[cfg(unix)]
     let mode = |p: &Path| std::fs::metadata(p).map(|m| m.permissions().mode() & 0o777);
     let Ok(dir_mode) = mode(&dir) else {
         return Check::pass(
@@ -519,7 +545,7 @@ mod tests {
         let old = daemon_check("0.1.0", 1, "0.2.0");
         assert_eq!(old.level, Level::Warn);
         assert!(old.detail.contains("this ferry is 0.2.0"), "{old:?}");
-        assert_eq!(old.fix.as_deref(), Some("systemctl --user restart ferryd"));
+        assert_eq!(old.fix.as_deref(), Some(RESTART_FERRYD));
     }
 
     #[test]
@@ -537,9 +563,12 @@ mod tests {
         assert_eq!(w.level, Level::Warn);
         assert!(w.detail.contains("shadows the packaged"), "{w:?}");
         // the same file reached through a symlink is not a shadow
-        let link = d.path().join("link.service");
-        std::os::unix::fs::symlink(&packaged, &link).unwrap();
-        assert!(shadow_check(link.to_str().unwrap(), &packaged).is_none());
+        #[cfg(unix)]
+        {
+            let link = d.path().join("link.service");
+            std::os::unix::fs::symlink(&packaged, &link).unwrap();
+            assert!(shadow_check(link.to_str().unwrap(), &packaged).is_none());
+        }
     }
 
     #[test]

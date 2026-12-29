@@ -129,7 +129,10 @@ pub fn to_evdev(s: Scan) -> Option<u16> {
     if (0x01..=0x53).contains(&s.code) {
         return Some(s.code);
     }
-    PLAIN.iter().find(|(sc, _)| *sc == s.code).map(|(_, ev)| *ev)
+    PLAIN
+        .iter()
+        .find(|(sc, _)| *sc == s.code)
+        .map(|(_, ev)| *ev)
 }
 
 /// The scancode to inject for an evdev code. `KEY_PAUSE` has no make code of its own (it is

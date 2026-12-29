@@ -44,7 +44,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::time::sleep_until;
 
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
+pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Sleeps until `at`, and never wakes when there is none (a `select!` arm for an optional timer).
 async fn sleep_until_opt(at: Option<tokio::time::Instant>) {
@@ -581,7 +581,7 @@ fn refuse_outside_lab() {
     std::process::exit(2);
 }
 
-fn main() -> Res<()> {
+pub fn main() -> Res<()> {
     refuse_outside_lab();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (sub, rest) = args

@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! The daemon watchdog: `WATCHDOG=1` goes out while the `capture` and
 //! `net` threads wake, and stops when either one stalls. A fake `NOTIFY_SOCKET`, a short period
 //! (`ctl` ticks every quarter of the interval and the other two threads wake every half of it; here

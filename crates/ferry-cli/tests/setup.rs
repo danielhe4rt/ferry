@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! `ferry setup` against a temp HOME, a fake Hyprland IPC socket and two scripts standing in
 //! for `systemctl` and `sudo`. Nothing here touches the real Hyprland,
 //! `~/.config`, systemd or the firewall.

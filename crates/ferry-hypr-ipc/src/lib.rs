@@ -16,7 +16,7 @@ use std::os::unix::net::UnixStream;
 #[cfg(windows)]
 mod nounix;
 #[cfg(windows)]
-use nounix::{UnixStream, connect_nonblocking};
+use nounix::connect_nonblocking;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

@@ -1,10 +1,10 @@
 //! A client of ferryd's socket: connect, check the `hello`, send requests, read the
 //! matching response. Synchronous: the CLI does one thing and exits.
 
+#[cfg(windows)]
+use ferry_win::pipe::PipeStream as UnixStream;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
-#[cfg(windows)]
-use crate::pipe::UnixStream;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -18,15 +18,33 @@ use serde_json::Value;
 
 use crate::cli::exit;
 
+/// What starts ferryd here. Windows has no service manager for it: it is a program to run.
+pub const START_FERRYD: &str = if cfg!(windows) {
+    "ferryd"
+} else {
+    "systemctl --user start ferryd"
+};
+pub const RESTART_FERRYD: &str = if cfg!(windows) {
+    "stop ferryd and start it again"
+} else {
+    "systemctl --user restart ferryd"
+};
+/// Where to see what ferryd does. On Windows it logs to the console it was started from.
+pub const FERRYD_LOG: &str = if cfg!(windows) {
+    "the console ferryd runs in"
+} else {
+    "journalctl --user -u ferryd"
+};
+
 /// Waiting for ferryd: a `trust` answers only after the swap is live, which is quick.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// No socket, or nothing answers it.
-    #[error("ferryd is not running (no socket at {})\n  start it with: systemctl --user start ferryd", .0.display())]
+    #[error("ferryd is not running (no socket at {})\n  start it with: {START_FERRYD}", .0.display())]
     NotRunning(PathBuf),
-    #[error("ferryd is not running (the socket {} is stale: nothing answers it)\n  start it with: systemctl --user start ferryd", .0.display())]
+    #[error("ferryd is not running (the socket {} is stale: nothing answers it)\n  start it with: {START_FERRYD}", .0.display())]
     Stale(PathBuf),
     #[error("cannot reach ferryd at {}: {source}", path.display())]
     Unreachable {
@@ -58,7 +76,7 @@ pub enum ClientError {
     /// ferryd did not answer in time: it is running (the socket took the connection) and busy or
     /// stuck, which is not a lost connection.
     #[error(
-        "ferryd did not answer within {}\n  see what it is doing with: journalctl --user -u ferryd",
+        "ferryd did not answer within {}\n  see what it is doing with: {FERRYD_LOG}",
         show_duration(*.0)
     )]
     Timeout(Duration),
@@ -361,8 +379,8 @@ mod tests {
     #[test]
     fn a_line_over_1_mib_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ferryd.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let path = socket_in(&dir, "ferryd.sock");
+        let listener = Listener::bind(&path).unwrap();
         let server = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             let chunk = vec![b'x'; 64 * 1024];
@@ -391,6 +409,39 @@ mod tests {
         assert_eq!(buf, b"{}\n");
     }
 
+    #[cfg(unix)]
+    use std::os::unix::net::UnixListener as Listener;
+
+    #[cfg(windows)]
+    use ferry_win::pipe::PipeListener as Listener;
+
+    /// A socket of its own for a test: a file in `dir`, or on Windows a pipe named after it.
+    fn socket_in(dir: &tempfile::TempDir, name: &str) -> PathBuf {
+        let path = dir.path().join(name);
+        #[cfg(windows)]
+        let path = socket_path_from(Some(path));
+        path
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_pipe_is_the_one_ferryd_makes() {
+        for dir in [
+            None,
+            Some(PathBuf::from(r"C:\Temp\run x")),
+            Some("relative".into()),
+        ] {
+            let theirs = ferryd::paths::Paths::resolve(ferryd::paths::PathEnv {
+                home: Some(r"C:\h".into()),
+                xdg_runtime_dir: dir.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(socket_path_from(dir), theirs.socket_path());
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn socket_path_rules() {
         assert_eq!(
@@ -407,12 +458,12 @@ mod tests {
     fn a_missing_socket_is_exit_3() {
         // a directory that exists and holds no socket, so the name cannot collide with a real one
         let dir = tempfile::tempdir().unwrap();
-        let e = Client::connect(&dir.path().join("ferryd.sock"))
+        let e = Client::connect(&socket_in(&dir, "ferryd.sock"))
             .err()
             .unwrap();
         assert!(matches!(e, ClientError::NotRunning(_)));
         assert_eq!(e.exit_code(), 3);
-        assert!(e.to_string().contains("systemctl --user start ferryd"));
+        assert!(e.to_string().contains(START_FERRYD));
     }
 
     /// A ferryd that takes the connection and then says nothing is a timeout with a next
@@ -420,8 +471,8 @@ mod tests {
     #[test]
     fn a_ferryd_that_never_answers_is_a_timeout() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ferryd.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let path = socket_in(&dir, "ferryd.sock");
+        let listener = Listener::bind(&path).unwrap();
         let (release, held) = std::sync::mpsc::channel::<()>();
         let server = std::thread::spawn(move || {
             // one that never says hello, then one that says it and never answers a request
@@ -443,7 +494,7 @@ mod tests {
         assert!(matches!(e, ClientError::Timeout(d) if d == limit), "{e}");
         let text = e.to_string();
         assert!(text.contains("did not answer within 200 ms"), "{text}");
-        assert!(text.contains("journalctl --user -u ferryd"), "{text}");
+        assert!(text.contains(FERRYD_LOG), "{text}");
         assert!(!text.contains("lost the connection"), "{text}");
         assert!(started.elapsed() < Duration::from_secs(5));
         // an event wait that runs out is `None`, not an error
@@ -474,7 +525,7 @@ mod tests {
 
     /// Serves one connection: the hello line, then `reply`, then closes.
     fn serve(path: &Path, hello: bool, reply: Vec<u8>) -> std::thread::JoinHandle<()> {
-        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        let listener = Listener::bind(path).unwrap();
         std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             if hello {
@@ -517,12 +568,12 @@ mod tests {
             reply in proptest::collection::vec(any::<u8>(), 0..200),
         ) {
             let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("ferryd.sock");
+            let path = socket_in(&dir, "ferryd.sock");
             let server = serve(&path, false, first);
             let _ = Client::connect_with(&path, Duration::from_millis(500));
             server.join().unwrap();
 
-            let path = dir.path().join("ferryd2.sock");
+            let path = socket_in(&dir, "ferryd2.sock");
             let server = serve(&path, true, reply);
             let mut client = Client::connect_with(&path, Duration::from_millis(500)).unwrap();
             let _ = client.next_event(Duration::from_millis(50));

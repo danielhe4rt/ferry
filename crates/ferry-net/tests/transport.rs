@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! Loopback integration tests: pinned handshakes, refusals, lanes, close codes, dedupe.
 #![expect(
     clippy::print_stderr,
@@ -822,6 +821,9 @@ async fn manager_redials_after_the_connection_drops() {
     ma.dial(fb, addr_b);
 
     let mut seen_by_a = Vec::new();
+    // b's side of the first connection. It is dropped, as after a restart, once a has reported
+    // its own: a does not report a connection that is closed by the time it looks at it.
+    let mut first_of_b = None;
     let mut dropped = false;
     within(async {
         loop {
@@ -831,10 +833,14 @@ async fn manager_redials_after_the_connection_drops() {
                     if seen_by_a.len() == 2 { break; }
                 },
                 Some(ev) = mb.next() => if let ManagerEvent::Connected(nc) = ev && !dropped {
-                    // b drops the first connection, as after a restart
-                    dropped = true;
-                    nc.conn.close(CloseCode::SHUTDOWN, "restart");
+                    first_of_b = Some(nc);
                 },
+            }
+            if seen_by_a.len() == 1
+                && let Some(nc) = first_of_b.take()
+            {
+                dropped = true;
+                nc.conn.close(CloseCode::SHUTDOWN, "restart");
             }
         }
     })

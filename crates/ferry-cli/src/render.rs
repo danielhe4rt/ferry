@@ -293,6 +293,7 @@ fn value_text(v: &serde_json::Value) -> String {
 fn applies_text(a: Applies) -> &'static str {
     match a {
         Applies::Live => "applies at once",
+        Applies::Restart if cfg!(windows) => "applies after a restart of ferryd",
         Applies::Restart => "applies after a restart of ferryd (systemctl --user restart ferryd)",
         Applies::Setup => "applies at once in ferryd; `ferry setup` updates the Hyprland bind",
         Applies::Unknown => "applies at a time this ferry does not know",
@@ -331,6 +332,7 @@ pub fn config_values(v: &ConfigValues, one: Option<&str>) -> String {
 pub fn config_set(r: &ConfigSetResult) -> String {
     let when = match r.applies {
         Applies::Live => "applied",
+        Applies::Restart if cfg!(windows) => "saved; applies after a restart of ferryd",
         Applies::Restart => "saved; applies after systemctl --user restart ferryd",
         Applies::Setup => "applied; run `ferry setup` to update the Hyprland bind",
         Applies::Unknown => "saved",
@@ -943,7 +945,14 @@ mod tests {
 
     #[test]
     fn the_schema_says_what_each_key_accepts_and_when_it_applies() {
-        insta::assert_snapshot!(config_schema(&sample_schema()));
+        let text = config_schema(&sample_schema());
+        // the snapshot is Linux's, which names the command
+        #[cfg(windows)]
+        let text = text.replace(
+            "a restart of ferryd",
+            "a restart of ferryd (systemctl --user restart ferryd)",
+        );
+        insta::assert_snapshot!(text);
     }
 
     #[test]
@@ -993,9 +1002,14 @@ mod tests {
             set(Applies::Live),
             "crossing.edge_resistance_px = 40 (applied)\n"
         );
+        let restart = if cfg!(windows) {
+            "a restart of ferryd"
+        } else {
+            "systemctl --user restart ferryd"
+        };
         assert_eq!(
             set(Applies::Restart),
-            "crossing.edge_resistance_px = 40 (saved; applies after systemctl --user restart ferryd)\n"
+            format!("crossing.edge_resistance_px = 40 (saved; applies after {restart})\n")
         );
         assert!(set(Applies::Setup).contains("ferry setup"));
     }

@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! `ferry doctor`: the CLI's own checks, ferryd's merged in, the order,
 //! the exit code and `--json`. ferryd is a fake on a socket in a temp dir that answers with
 //! canned checks; the real ones are tested in ferryd (`doctor::tests`, `tests/api.rs`).

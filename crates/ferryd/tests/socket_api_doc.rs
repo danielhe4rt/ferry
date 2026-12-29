@@ -28,7 +28,8 @@ use serde_json::Value;
 
 fn doc() -> String {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/api/socket-api.md");
-    std::fs::read_to_string(path).unwrap()
+    // a Windows checkout may have CRLF line ends
+    std::fs::read_to_string(path).unwrap().replace("\r\n", "\n")
 }
 
 /// The wire spelling of a unit variant.

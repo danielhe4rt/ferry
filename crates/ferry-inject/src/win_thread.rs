@@ -2,7 +2,7 @@
 //! with `SendInput` (ferry-win).
 //!
 //! - **Keys** are scancodes, so the keymap the source sends is not needed: Windows types them
-//!   through its own layout. `SetKeymap` only replays the held keys, as a new keyboard would.
+//!   through its own layout. `SetKeymap` is only counted.
 //! - **Absolute motion** is in Windows virtual-screen pixels: the Windows peer reports its
 //!   monitors in pixels with scale 1, so "global logical" and the virtual screen are one space.
 //! - **Scroll**: a wheel step is 120ths of a notch, as on the wire; a finger or continuous
@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use calloop::channel::{self, Event, SyncSender};
 use calloop::EventLoop;
+use calloop::channel::{self, Event, SyncSender};
 
 use crate::held::HeldSet;
 use crate::{
@@ -138,7 +138,7 @@ impl State {
                 self.rest[usize::from(axis == Axis::Horizontal)] = 0.0;
             }
             InputCmd::SetKeymap(_) => {
-                // A "new keyboard": the held keys go up and down again, as Wayland's replay.
+                // Nothing to load, and the held keys stay down: scancodes mean the same.
                 Shared::bump(&self.shared.counters.keyboards);
             }
             InputCmd::SetLayout(_) => Shared::bump(&self.shared.counters.layout_updates),
@@ -208,7 +208,11 @@ fn run(
     while !st.quit {
         lp.dispatch(Some(Duration::from_secs(1)), &mut st)
             .map_err(|e| Error::Input(e.to_string()))?;
-        if st.shared.overflow.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if st
+            .shared
+            .overflow
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
             Shared::bump(&st.shared.counters.overflows);
             st.release_all();
             st.emit(InputEvent::Overflow { queued: 0 });

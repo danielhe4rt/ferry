@@ -17,8 +17,8 @@ use std::net::{SocketAddrV4, SocketAddrV6};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(unix)]
 use std::sync::{Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
@@ -57,11 +57,7 @@ struct Counters {
 /// `dscp_ef` is true; reception of the TOS byte is always on (for [`SocketStats`]).
 pub(crate) fn bind(addr: SocketAddr, dscp_ef: bool) -> io::Result<std::net::UdpSocket> {
     match bind_exact(addr, dscp_ef) {
-        Err(e)
-            if addr.ip().is_unspecified()
-                && addr.is_ipv6()
-                && is_afnosupport(&e) =>
-        {
+        Err(e) if addr.ip().is_unspecified() && addr.is_ipv6() && is_afnosupport(&e) => {
             bind_exact(SocketAddr::from(([0, 0, 0, 0], addr.port())), dscp_ef)
         }
         r => r,

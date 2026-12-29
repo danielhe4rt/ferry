@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! The real `ferryd` binary: config, sd-notify, signals, and the second-instance refusal.
 //! Temp HOME and XDG_RUNTIME_DIR; Hyprland and the real state dirs are never touched.
 #![expect(

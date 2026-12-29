@@ -118,6 +118,7 @@ mod tests {
     }
 
     /// The desktop's two texts of one keymap: its keyboard's, and fcitx5's round trip of it.
+    #[cfg(unix)]
     fn desktop_pair() -> (String, String) {
         let keyboard = keymap_from_names(&names(
             "us",
@@ -166,6 +167,7 @@ mod tests {
             self.source(SourceEvent::PeerUp(NETBOOK));
         }
 
+        #[cfg(unix)]
         fn disconnect(&mut self) {
             self.tgt
                 .handle(TargetEvent::PeerDown(DESK), self.now, &mut self.tout);
@@ -246,6 +248,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_alternation_of_one_keymap_is_one_frame_per_connection_and_one_keyboard() {
         let (keyboard, fcitx5) = desktop_pair();
@@ -302,6 +305,7 @@ mod tests {
         assert_eq!(p.tgt.counters().keymap_swaps, 3);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_target_keeps_its_keyboard_for_a_raw_text_of_the_same_keymap() {
         // A source that sends raw texts with a new serial each (an older build, fake-peer):
@@ -326,6 +330,7 @@ mod tests {
         assert_eq!(p.tgt.counters().keymap_swaps, 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_text_that_does_not_compile_passes_unchanged() {
         let mut c = KeymapCanon::new();
@@ -335,6 +340,7 @@ mod tests {
         assert_eq!(out.raw_hash, out.hash());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_cache_returns_the_same_canonical_text() {
         let (keyboard, fcitx5) = desktop_pair();

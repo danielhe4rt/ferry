@@ -2,12 +2,15 @@
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
+pub use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ferry_core::geom::{MonitorInfo, WireRect};
 use ferry_net::Identity;
+#[cfg(windows)]
+pub use ferry_win::pipe::PipeStream as UnixStream;
 use ferryd::{Daemon, MonitorSource, Options, Paths};
 use serde_json::{Value, json};
 
@@ -293,5 +296,67 @@ pub fn wait_for_within<T>(what: &str, within: Duration, mut f: impl FnMut() -> O
             "timed out waiting for {what}"
         );
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Asserts a file's or directory's permission bits. Windows has none: the files are private by
+/// what they inherit from the user's profile.
+pub fn assert_mode(path: &Path, want: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, want, "{}: {mode:04o}", path.display());
+    }
+    #[cfg(windows)]
+    assert!(path.exists(), "{} ({want:04o})", path.display());
+}
+
+/// Whether this user can write into a read-only directory, so that [`Unwritable`] stops nothing.
+pub fn writes_anywhere() -> bool {
+    #[cfg(unix)]
+    return rustix::process::getuid().is_root();
+    #[cfg(windows)]
+    false
+}
+
+/// While it lives, replacing `file` fails: its directory takes no new file (Unix), or the file is
+/// held open by someone who does not share it for deletion (Windows, which has no such directory).
+pub struct Unwritable {
+    #[cfg(unix)]
+    dir: PathBuf,
+    #[cfg(windows)]
+    _held: std::fs::File,
+}
+
+impl Unwritable {
+    pub fn new(file: &Path) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = file.parent().unwrap().to_path_buf();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+            Self { dir }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 1;
+            let held = std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(file)
+                .unwrap();
+            Self { _held: held }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unwritable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700));
     }
 }

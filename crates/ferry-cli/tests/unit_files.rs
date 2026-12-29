@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Both unit variants pass `systemd-analyze verify`. The packaged unit
 //! (`dist/systemd/ferryd.service`, ExecStart=/usr/bin/ferryd) and the one `ferry setup` writes
 //! for a build without a package. `verify` checks that ExecStart is an executable, so each file

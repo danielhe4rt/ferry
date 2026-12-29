@@ -6,10 +6,12 @@ use std::time::Duration;
 
 use ferry_core::geom::{MonitorInfo, WireRect};
 use ferry_hypr_ipc as hypr;
+#[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, BufReader};
 #[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
+#[cfg(unix)]
 use tokio::time::Instant;
 
 use crate::chan::CtlMsg;
@@ -132,6 +134,7 @@ fn clean_description(text: &str) -> String {
 }
 
 /// Why one pass of [`watch`] ended; logged at `debug`, then retried.
+#[cfg(unix)]
 #[derive(Debug, thiserror::Error)]
 enum MonitorWatchError {
     #[error("Hyprland IPC: {0}")]
@@ -213,10 +216,30 @@ async fn watch_once(
     }
 }
 
+#[cfg(unix)]
 async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(d) => tokio::time::sleep_until(d).await,
         None => std::future::pending().await,
+    }
+}
+
+/// Windows: the monitors, read every [`RECONNECT`] and sent when they change. A display
+/// change is rare and a read costs microseconds; no window to receive `WM_DISPLAYCHANGE` is
+/// needed for this.
+#[cfg(windows)]
+async fn watch_windows(tx: mpsc::Sender<CtlMsg>) {
+    let mut last = from_windows(&ferry_win::screen::monitors());
+    loop {
+        tokio::time::sleep(RECONNECT).await;
+        let now = from_windows(&ferry_win::screen::monitors());
+        if now != last {
+            tracing::info!(n = now.len(), "the monitors changed");
+            if tx.send(CtlMsg::OwnMonitors(now.clone())).await.is_err() {
+                return;
+            }
+            last = now;
+        }
     }
 }
 
@@ -326,24 +349,5 @@ mod tests {
                 .read()
                 .is_err()
         );
-    }
-}
-
-/// Windows: the monitors, read every [`RECONNECT`] and sent when they change. A display
-/// change is rare and a read costs microseconds; no window to receive `WM_DISPLAYCHANGE` is
-/// needed for this.
-#[cfg(windows)]
-async fn watch_windows(tx: mpsc::Sender<CtlMsg>) {
-    let mut last = from_windows(&ferry_win::screen::monitors());
-    loop {
-        tokio::time::sleep(RECONNECT).await;
-        let now = from_windows(&ferry_win::screen::monitors());
-        if now != last {
-            tracing::info!(n = now.len(), "the monitors changed");
-            if tx.send(CtlMsg::OwnMonitors(now.clone())).await.is_err() {
-                return;
-            }
-            last = now;
-        }
     }
 }

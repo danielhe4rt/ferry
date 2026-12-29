@@ -39,6 +39,6 @@ pub type EisHandle = std::os::fd::OwnedFd;
 
 #[cfg(windows)]
 pub use win::{
-    EisEnd, EisHandle, EisOutput, EisSource, LOCK_CHECK_TIMEOUT, Logind, Lost, Portal,
-    PortalError, PortalSignal, Releaser, Zone, lock_check_local,
+    EisEnd, EisHandle, EisOutput, EisSource, LOCK_CHECK_TIMEOUT, Logind, Lost, Portal, PortalError,
+    PortalSignal, Releaser, Zone, lock_check_local,
 };

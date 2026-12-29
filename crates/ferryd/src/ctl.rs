@@ -7,8 +7,8 @@
 //!
 //! [`portal_driver`]: crate::portal_driver
 
-use std::cell::{Cell, RefCell};
 use crate::server::StdListener;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -498,7 +498,10 @@ async fn apply(ctl: &Rc<Ctl>, msg: CtlMsg) {
                 let spawned = std::thread::Builder::new()
                     .name("ferry-nudge".into())
                     .spawn(move || {
+                        #[cfg(unix)]
                         let target = ferry_inject::Target::default();
+                        #[cfg(windows)]
+                        let target = ferry_inject::Target;
                         if let Err(e) = ferry_inject::nudge(&target, x, y, dx, dy) {
                             tracing::warn!(error = %e, "key crossing: the nudge failed");
                         }

@@ -229,8 +229,7 @@ impl ClipBridge for FakeClipboard {
         let data = self.lock().local.get(&mime).cloned();
         Box::pin(async move {
             let data = data.ok_or_else(|| format!("the selection has no {mime}"))?;
-            let (read, write) = pipe()
-                .map_err(|e| e.to_string())?;
+            let (read, write) = pipe().map_err(|e| e.to_string())?;
             std::thread::spawn(move || {
                 let _ = std::fs::File::from(write).write_all(&data);
             });

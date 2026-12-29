@@ -1,4 +1,4 @@
-﻿//! Monitors and the cursor, in Windows virtual-screen pixels.
+//! Monitors and the cursor, in Windows virtual-screen pixels.
 //!
 //! The process is per-monitor DPI aware (v2), so every coordinate here is a physical pixel of
 //! the virtual screen. ferry calls these "local logical": the Windows peer reports its
@@ -73,7 +73,8 @@ pub fn monitors() -> Vec<Monitor> {
         // SAFETY: MONITORINFOEXW with cbSize set, as GetMonitorInfoW requires.
         let mut info: MONITORINFOEXW = unsafe { std::mem::zeroed() };
         info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-        let ok = unsafe { GetMonitorInfoW(h, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO) };
+        let ok =
+            unsafe { GetMonitorInfoW(h, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO) };
         if ok == 0 {
             continue;
         }

@@ -34,7 +34,9 @@ use bytes::Bytes;
 use ferry_core::wire::Control;
 use ferry_core::wire::clip::{self, AbortReason, DataHeader, TransferIds};
 use ferry_net::{Connection, DataRecv, Fingerprint};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(unix)]
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use super::Net;
@@ -324,7 +326,10 @@ impl Net {
                 self.clip.cache = None;
                 self.clip.serial = self.clip.serial.wrapping_add(1);
                 let serial = self.clip.serial;
-                self.clip.local = clip::shareable(&mimes).map(|m| (serial, m));
+                // One made while sharing is off is not kept: turning it on must not offer it.
+                self.clip.local = clip::shareable(&mimes)
+                    .filter(|_| self.clip.enabled)
+                    .map(|m| (serial, m));
                 if self.clip.local.is_none() {
                     tracing::debug!(types = mimes.len(), "clipboard: local selection not shared");
                     return;
@@ -383,6 +388,8 @@ impl Net {
                     Ok(b) if self.clip.enabled => {
                         tracing::info!("clipboard bridge up");
                         self.clip.bridge = Some(b);
+                        // A selection it reported before this message was kept, not offered.
+                        self.clip_offer_to_partner();
                     }
                     // turned off while it started
                     Ok(b) => drop(tokio::task::spawn_blocking(move || drop(b))),
@@ -658,15 +665,15 @@ async fn deliver(mut recv: DataRecv, len: u64, fd: ClipFd) -> Result<Bytes, Stri
     let (mut w, file): (Option<tokio::io::Sink>, _) = (None, Some(std::fs::File::from(fd)));
     #[cfg(unix)]
     let (mut w, file) = {
-    let file = std::fs::File::from(fd);
-    let fifo = file.metadata().is_ok_and(|m| m.file_type().is_fifo());
-    let (w, file) = if fifo {
-        let w = tokio::net::unix::pipe::Sender::from_owned_fd(file.into())
-            .map_err(|e| e.to_string())?;
-        (Some(w), None)
-    } else {
-        (None, Some(file))
-    };
+        let file = std::fs::File::from(fd);
+        let fifo = file.metadata().is_ok_and(|m| m.file_type().is_fifo());
+        let (w, file) = if fifo {
+            let w = tokio::net::unix::pipe::Sender::from_owned_fd(file.into())
+                .map_err(|e| e.to_string())?;
+            (Some(w), None)
+        } else {
+            (None, Some(file))
+        };
         (w, file)
     };
     // `len` was checked against max_bytes

@@ -1047,6 +1047,8 @@ fn a_layout_is_sent_back_only_to_the_peer_that_made_it_and_only_when_held() {
     r.d.take().unwrap().shutdown();
 }
 
+/// libxkbcommon makes the two texts; Windows has none, and types through its own layout.
+#[cfg(unix)]
 #[test]
 fn two_texts_of_one_keymap_make_one_virtual_keyboard() {
     // A source that sends both texts of the desktop's keymap with a new serial each, as

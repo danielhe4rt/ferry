@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! The production inject path (ferryd's `DeviceInjector` and ferry-inject's device owner) with
 //! [`FakeDevices`] in place of the compositor, and a fake source on loopback. Nothing here
 //! captures or injects.

@@ -17,6 +17,8 @@ unwrap_used = "warn"
 
 [target.'cfg(windows)'.dependencies]
 thiserror = "=2.0.21"
+# The named pipe (src/pipe.rs).
+tokio = { version = "=1.53.3", features = ["rt", "net", "time", "io-util"] }
 tracing = "=0.1.44"
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
@@ -34,4 +36,8 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
     "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
 ] }

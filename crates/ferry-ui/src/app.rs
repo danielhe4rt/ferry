@@ -204,7 +204,9 @@ impl Host {
         match ev {
             UserEvent::Line(line) => {
                 let arg = serde_json::to_string(&line).unwrap_or_else(|_| "\"\"".into());
-                self.js(&format!("window.ferryBridge && window.ferryBridge.onLine({arg})"));
+                self.js(&format!(
+                    "window.ferryBridge && window.ferryBridge.onLine({arg})"
+                ));
             }
             UserEvent::Connected(up) => {
                 self.js(&format!(
@@ -273,7 +275,11 @@ impl Host {
             Some("hide") => self.window.set_visible(false),
             // A `ui` event from ferryd (a toast's Open): bring the window forward on that view.
             Some("show") => {
-                let view = v.get("view").and_then(|s| s.as_str()).unwrap_or("").to_owned();
+                let view = v
+                    .get("view")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .to_owned();
                 self.show(&view);
             }
             Some("copy") => {
@@ -322,7 +328,9 @@ impl Host {
         self.window.set_focus();
         if !view.is_empty() {
             let arg = serde_json::to_string(view).unwrap_or_default();
-            self.js(&format!("window.ferryBridge && window.ferryBridge.show({arg})"));
+            self.js(&format!(
+                "window.ferryBridge && window.ferryBridge.show({arg})"
+            ));
         }
     }
 
@@ -364,10 +372,7 @@ fn pipe_thread(proxy: EventLoopProxy<UserEvent>, mut rx: mpsc::UnboundedReceiver
                     loop {
                         tokio::select! {
                             () = &mut deadline => break,
-                            m = rx.recv() => match m {
-                                None => return,
-                                Some(_) => {}
-                            },
+                            m = rx.recv() => if m.is_none() { return },
                         }
                     }
                     continue;
@@ -427,10 +432,7 @@ fn serve(web: &Path, plugin: &Path, req: &Request<Vec<u8>>) -> Response<Cow<'sta
     let path = req.uri().path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
     let rel = Path::new(path);
-    if rel
-        .components()
-        .any(|c| !matches!(c, Component::Normal(_)))
-    {
+    if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
         return status(400);
     }
     let file = match rel.strip_prefix("plugin") {
@@ -514,8 +516,7 @@ fn state_icon(state: &str) -> Icon {
 
 /// `%LOCALAPPDATA%\ferry\ferry-ui.log`: a windows-subsystem program has no console.
 fn init_logging() {
-    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("ferry"))
-    else {
+    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("ferry")) else {
         return;
     };
     let _ = std::fs::create_dir_all(&dir);

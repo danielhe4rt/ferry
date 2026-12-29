@@ -8,8 +8,6 @@
 mod support;
 
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use ferryd::{Daemon, MonitorSource, StartError};
@@ -37,13 +35,14 @@ fn hello_is_the_first_line() {
     d.shutdown();
 }
 
+/// On Windows the socket is a pipe, whose permissions ferry-win's own tests read.
+#[cfg(unix)]
 #[test]
 fn the_socket_directory_is_0700_and_the_socket_0600() {
     let env = Env::new();
     let d = start(&env);
-    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
-    assert_eq!(mode(&env.paths().socket_dir()), 0o700);
-    assert_eq!(mode(d.socket_path()), 0o600);
+    assert_mode(&env.paths().socket_dir(), 0o700);
+    assert_mode(d.socket_path(), 0o600);
     d.shutdown();
 }
 
@@ -101,14 +100,20 @@ fn doctor_answers_with_checks_and_never_reaches_for_the_hosts_compositor() {
             .unwrap_or_else(|| panic!("no check {name}: {checks:?}"))
     };
     // A daemon without input has no Hyprland to ask: named, FAIL, not a crash.
-    assert_eq!(get("hyprland")["level"], "fail");
-    assert!(
-        get("hyprland")["detail"]
-            .as_str()
-            .unwrap()
-            .contains("no Hyprland IPC")
-    );
-    assert_eq!(get("globals")["level"], "fail");
+    #[cfg(unix)]
+    {
+        assert_eq!(get("hyprland")["level"], "fail");
+        assert!(
+            get("hyprland")["detail"]
+                .as_str()
+                .unwrap()
+                .contains("no Hyprland IPC")
+        );
+        assert_eq!(get("globals")["level"], "fail");
+    }
+    // On Windows there is none to look for, so nothing healthy reads as broken.
+    #[cfg(windows)]
+    assert!(checks.iter().all(|c| c["level"] != "fail"), "{checks:?}");
     assert_eq!(get("capture")["level"], "pass", "capture is off here");
     assert_eq!(get("port")["level"], "pass");
     assert_eq!(get("peers")["detail"], "none paired yet");
@@ -150,10 +155,7 @@ fn trust_pins_persists_and_lists_the_peer() {
     let file = env.paths().trusted_file();
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains(&fpx(0x9c)) && text.contains("laptop") && text.contains("192.0.2.11"));
-    assert_eq!(
-        std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
-        0o600
-    );
+    assert_mode(&file, 0o600);
 
     let st = c.result("status", json!(null));
     let peer = &st["peers"][0];
@@ -382,18 +384,17 @@ fn trust_errors() {
 
 #[test]
 fn a_failed_write_is_an_internal_error_and_pins_nothing() {
-    if rustix::process::getuid().is_root() {
-        return; // root writes anywhere
+    if writes_anywhere() {
+        return;
     }
     let env = Env::new();
     let d = start(&env);
     let mut c = Client::connect(d.socket_path());
-    let dir = env.paths().data_dir;
     // an ephemeral identity creates no data dir; make a private one, then take away write access
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    std::fs::create_dir_all(env.paths().data_dir).unwrap();
+    let blocked = Unwritable::new(&env.paths().trusted_file());
     let (code, _, hint) = c.error("trust", json!({"fingerprint": fpx(1), "name": "a"}));
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    drop(blocked);
     assert_eq!(code, "internal");
     assert!(hint.is_some());
     let st = c.result("status", json!(null));
@@ -1184,6 +1185,7 @@ fn arbitrary_bytes_on_the_socket_get_one_answer_per_line() {
     d.shutdown();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_client_of_another_uid_gets_no_hello_and_is_dropped() {
     let env = Env::new();
@@ -1235,6 +1237,8 @@ fn a_refused_second_daemon_leaves_the_layout_file_alone() {
     d.shutdown();
 }
 
+/// A pipe leaves no file behind, so there is nothing stale on Windows.
+#[cfg(unix)]
 #[test]
 fn a_stale_socket_is_replaced() {
     let env = Env::new();
@@ -1248,6 +1252,7 @@ fn a_stale_socket_is_replaced() {
     d.shutdown();
 }
 
+#[cfg(unix)]
 #[test]
 fn something_that_is_not_a_socket_is_never_deleted() {
     let env = Env::new();
@@ -1288,10 +1293,9 @@ fn start_creates_the_identity_with_private_modes() {
     o.identity = None; // load_or_create under HOME/.local/share/ferry
     let d = Daemon::start(o).unwrap();
     let data = env.paths().data_dir;
-    let mode = |p: std::path::PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
-    assert_eq!(mode(data.clone()), 0o700);
-    assert_eq!(mode(data.join("key.der")), 0o600);
-    assert_eq!(mode(data.join("cert.der")), 0o600);
+    assert_mode(&data, 0o700);
+    assert_mode(&data.join("key.der"), 0o600);
+    assert_mode(&data.join("cert.der"), 0o600);
     let fp = d.fingerprint();
     d.shutdown();
     // the same identity after a restart
@@ -1317,7 +1321,9 @@ fn corrupted_stores_stop_start_up_with_a_message_naming_the_file() {
             _ => p.config_file.clone(),
         };
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        #[cfg(unix)]
         if file == "trusted" {
+            use std::os::unix::fs::PermissionsExt;
             // keep the data dir private so the identity check is not what fails
             std::fs::set_permissions(
                 path.parent().unwrap(),

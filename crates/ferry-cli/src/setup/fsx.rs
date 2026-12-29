@@ -102,8 +102,8 @@ pub fn read_lossy(path: &Path) -> io::Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
 
+    #[cfg(unix)]
     #[test]
     fn a_symlink_is_followed_and_stays_a_link() {
         let d = tempfile::tempdir().unwrap();
@@ -112,7 +112,7 @@ mod tests {
         fs::write(&real, "a = 1\n").unwrap();
         fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
         let link = d.path().join("hyprland.lua");
-        symlink(&real, &link).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
         let target = resolve(&link);
         assert_eq!(target, fs::canonicalize(&real).unwrap());
         write_atomic(&target, b"a = 2\n").unwrap();
@@ -163,6 +163,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("x/ferry.lua");
         write_atomic(&p, b"hi").unwrap();
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&p).unwrap().permissions().mode() & 0o777,
             0o644

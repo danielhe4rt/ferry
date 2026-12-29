@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! `ferry ui <view>`: the real `ferry` binary, with a script on its PATH
 //! standing in for `omarchy-shell`, and no HOME. Nothing here touches a real shell.
 #![expect(

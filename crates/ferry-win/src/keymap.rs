@@ -1,4 +1,4 @@
-﻿//! The keymap a Windows source announces.
+//! The keymap a Windows source announces.
 //!
 //! A source sends its XKB keymap before every `Enter`, and a Linux target types through it
 //! (the target compiles the text with its own libxkbcommon first, see ferryd's `keymap.rs`).
@@ -20,64 +20,56 @@ pub struct XkbNames {
     pub variant: String,
 }
 
-/// The XKB names for a Windows keyboard layout id (the low word is the language, the high
-/// word the layout variant). Unknown ids fall back to the language's plain layout, then `us`.
+/// The XKB names for a Windows keyboard layout handle. The low word is the input language, the
+/// high word the keyboard itself: a language again (`0x04090416` is a US keyboard under
+/// Portuguese), or `0xFnnn` with the `Layout Id` a variant has in the registry (`HKLM\SYSTEM\
+/// CurrentControlSet\Control\Keyboard Layouts`). An id not listed here falls back to the input
+/// language's plain layout, then `us`.
 pub fn names_for_hkl(hkl: usize) -> XkbNames {
     let lang = (hkl & 0xFFFF) as u16;
     let device = ((hkl >> 16) & 0xFFFF) as u16;
-    let (layout, variant, model) = match (lang, device) {
-        // Portuguese (Brazil): ABNT and ABNT2 are both `br` on a pc105 board with the extra
-        // `/?` key; XKB's `abnt2` model adds the keypad `.`.
-        (0x0416, _) => ("br", "", "abnt2"),
-        (0x0409, 0xF002) => ("us", "dvorak", "pc105"),
-        (0x0409, 0x0409) => ("us", "", "pc105"),
-        (0x0409, _) => ("us", "", "pc105"),
-        (0x0816, _) => ("pt", "", "pc105"),
-        (0x080A, _) => ("latam", "", "pc105"),
-        (0x040A | 0x0C0A, _) => ("es", "", "pc105"),
-        (0x0407, _) => ("de", "", "pc105"),
-        (0x040C, _) => ("fr", "", "pc105"),
-        (0x0809, _) => ("gb", "", "pc105"),
-        (0x0410, _) => ("it", "", "pc105"),
-        (0x0419, _) => ("ru", "", "pc105"),
-        (0x0413, _) => ("nl", "", "pc105"),
-        (0x041D, _) => ("se", "", "pc105"),
-        (0x0414, _) => ("no", "", "pc105"),
-        (0x0406, _) => ("dk", "", "pc105"),
-        (0x040B, _) => ("fi", "", "pc105"),
-        (0x0415, _) => ("pl", "", "pc105"),
-        (0x0405, _) => ("cz", "", "pc105"),
-        (0x0411, _) => ("jp", "", "jp106"),
-        (0x0412, _) => ("kr", "", "pc105"),
-        _ => ("us", "", "pc105"),
-    };
-    XkbNames {
+    let names = |layout: &str, variant: &str, model: &str| XkbNames {
         model: model.into(),
         layout: layout.into(),
         variant: variant.into(),
+    };
+    match device {
+        0xF001 => return names("us", "intl", "pc105"), // KLID 00020409
+        0xF002 => return names("us", "dvorak", "pc105"), // KLID 00010409
+        _ => {}
     }
+    let (layout, model) = plain_layout(device)
+        .or_else(|| plain_layout(lang))
+        .unwrap_or(("us", "pc105"));
+    names(layout, "", model)
 }
 
-/// The `us(intl)` id, `00020409`, is a KLID, not an HKL: the HKL of a substitute layout keeps
-/// the language in the high word. [`names_for_klid`] reads the KLID string instead when the
-/// caller has it.
-pub fn names_for_klid(klid: &str) -> Option<XkbNames> {
-    let id = u32::from_str_radix(klid.trim(), 16).ok()?;
-    let lang = (id & 0xFFFF) as usize;
-    let names = match id {
-        0x0002_0409 => XkbNames {
-            model: "pc105".into(),
-            layout: "us".into(),
-            variant: "intl".into(),
-        },
-        0x0001_0409 => XkbNames {
-            model: "pc105".into(),
-            layout: "us".into(),
-            variant: "dvorak".into(),
-        },
-        _ => names_for_hkl(lang),
-    };
-    Some(names)
+/// The XKB layout and model of a language's own keyboard.
+fn plain_layout(lang: u16) -> Option<(&'static str, &'static str)> {
+    Some(match lang {
+        // Portuguese (Brazil): ABNT and ABNT2 are both `br` on a pc105 board with the extra
+        // `/?` key; XKB's `abnt2` model adds the keypad `.`.
+        0x0416 => ("br", "abnt2"),
+        0x0409 => ("us", "pc105"),
+        0x0816 => ("pt", "pc105"),
+        0x080A => ("latam", "pc105"),
+        0x040A | 0x0C0A => ("es", "pc105"),
+        0x0407 => ("de", "pc105"),
+        0x040C => ("fr", "pc105"),
+        0x0809 => ("gb", "pc105"),
+        0x0410 => ("it", "pc105"),
+        0x0419 => ("ru", "pc105"),
+        0x0413 => ("nl", "pc105"),
+        0x041D => ("se", "pc105"),
+        0x0414 => ("no", "pc105"),
+        0x0406 => ("dk", "pc105"),
+        0x040B => ("fi", "pc105"),
+        0x0415 => ("pl", "pc105"),
+        0x0405 => ("cz", "pc105"),
+        0x0411 => ("jp", "jp106"),
+        0x0412 => ("kr", "pc105"),
+        _ => return None,
+    })
 }
 
 /// The keymap text for `names`: one `include` per section.
@@ -118,19 +110,34 @@ pub fn current_names() -> XkbNames {
 mod tests {
     use super::*;
 
-    #[test]
-    fn brazilian_layouts_are_br_abnt2() {
-        let n = names_for_hkl(0x0416_0416);
-        assert_eq!((n.layout.as_str(), n.model.as_str()), ("br", "abnt2"));
-        let n = names_for_klid("00010416").unwrap_or_else(|| names_for_hkl(0));
-        assert_eq!(n.layout, "br");
+    fn layout(hkl: usize) -> (String, String) {
+        let n = names_for_hkl(hkl);
+        (n.layout, n.variant)
     }
 
     #[test]
-    fn us_international_is_a_variant() {
-        let n = names_for_klid("00020409").unwrap_or_else(|| names_for_hkl(0));
-        assert_eq!((n.layout.as_str(), n.variant.as_str()), ("us", "intl"));
-        assert!(keymap_text(&n).contains("\"pc+us(intl)+inet(evdev)\""));
+    fn brazilian_layouts_are_br_abnt2() {
+        // ABNT, and ABNT2, whose handle carries a layout id that is not listed
+        for hkl in [0x0416_0416, 0xF010_0416] {
+            let n = names_for_hkl(hkl);
+            assert_eq!((n.layout.as_str(), n.model.as_str()), ("br", "abnt2"));
+        }
+    }
+
+    #[test]
+    fn us_international_is_a_variant_under_any_language() {
+        for hkl in [0xF001_0409, 0xF001_0416] {
+            assert_eq!(layout(hkl), ("us".into(), "intl".into()), "{hkl:#x}");
+        }
+        assert_eq!(layout(0xF002_0409), ("us".into(), "dvorak".into()));
+        let text = keymap_text(&names_for_hkl(0xF001_0409));
+        assert!(text.contains("\"pc+us(intl)+inet(evdev)\""), "{text}");
+    }
+
+    #[test]
+    fn the_keyboard_wins_over_the_input_language() {
+        assert_eq!(layout(0x0409_0416), ("us".into(), String::new()));
+        assert_eq!(layout(0x0416_0409), ("br".into(), String::new()));
     }
 
     #[test]

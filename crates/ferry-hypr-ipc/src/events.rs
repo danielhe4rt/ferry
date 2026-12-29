@@ -4,13 +4,13 @@
 //! its own fds (calloop, tokio's `AsyncFd`, `poll`) and then drains it with
 //! [`EventStream::try_next_event`].
 
+#[cfg(windows)]
+use crate::nounix::UnixStream;
 use std::io::Read;
 #[cfg(unix)]
 use std::os::fd::{AsFd, BorrowedFd};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
-#[cfg(windows)]
-use crate::nounix::UnixStream;
 
 use crate::{Error, Instance, Result};
 
